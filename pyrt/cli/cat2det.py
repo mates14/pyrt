@@ -21,6 +21,7 @@ import astropy.units as u
 from pyrt.utils.file_utils import try_sex, try_ecsv, try_img, write_ecsv
 from pyrt.cli.field_solve import check_wcs_needs_solving, solve_wcs_return_header
 from pyrt.utils.chip_id import get_camera_id
+from pyrt.utils.time_utils import header_ctime
 
 from typing import Optional, Tuple
 
@@ -75,57 +76,8 @@ def read_options(args=sys.argv[1:]):
 def fix_time(hdr, target_photometry=True, verbose=False):
     """fixes time-related problems in a FITS header"""
 
-    # these three need to be put in sync together with a few lower priority keywords
-    jd_ctime = np.nan # CTIME made from JD
-    do_ctime = np.nan # CTIME made from DATE-OBS
-    ux_ctime = np.nan # Unix
-    mjd_ctime = np.nan # MJD
-
-    # This keyword is mandatory in an astronomical FITS image header
-    with suppress(KeyError,ValueError): do_ctime = Time(hdr['DATE-OBS']).to_value('unix')
-    if verbose and np.isnan(do_ctime): print("No DATE-OBS? That's BAD!")
-
-    with suppress(KeyError): jd_ctime = (hdr['JD_START'] - 2440587.5) * 86400
-    with suppress(KeyError): jd_ctime = (hdr['JD'] - 2440587.5) * 86400
-    with suppress(KeyError): mjd_ctime = (hdr['MJD'] - 40587.0) * 86400
-    with suppress(KeyError): mjd_ctime = (hdr['MJD-OBS'] - 40587.0) * 86400
-    usec = 0
-    with suppress(KeyError): usec = hdr['USEC']
-    with suppress(KeyError): ux_ctime = np.float64(hdr['CTIME'] + usec/1000000.)
-
-    # and now... there are up to four possible sources of time, so lets check if they are in sync
-    # and sync them if they are not
-
-    # in the older frames from RTS2, the CTIME is rounded to full minute or so, so it is not authoritative
-    # most precise there is CTIME+USEC/1e6
-
-    ux_jd = ux_ctime - jd_ctime
-    ux_mjd = ux_ctime - mjd_ctime
-    ux_do = ux_ctime - do_ctime
-    jd_mjd = jd_ctime - mjd_ctime
-    jd_do = jd_ctime - do_ctime
-    mjd_do = mjd_ctime - do_ctime
-
-    if not np.isnan(ux_jd ) and np.abs( ux_jd) > 0.001 and verbose: print(f"ux/jd  time info differ by {ux_jd:.3f}s!")
-    if not np.isnan(ux_mjd) and np.abs(ux_mjd) > 0.001 and verbose: print(f"ux/mjd time info differ by {ux_mjd:.3f}s!")
-    if not np.isnan(ux_do ) and  np.abs(ux_do) > 0.001 and verbose: print(f"ux/do  time info differ by {ux_do:.3f}s!")
-    if not np.isnan(jd_mjd) and np.abs(jd_mjd) > 0.001 and verbose: print(f"jd/mjd time info differ by {jd_mjd:.3f}s!")
-    if not np.isnan(jd_do ) and  np.abs(jd_do) > 0.001 and verbose: print(f"jd/do  time info differ by {jd_do:.3f}s!")
-    if not np.isnan(mjd_do) and np.abs(mjd_do) > 0.001 and verbose: print(f"mjd/do time info differ by {mjd_do:.3f}s!")
-
-    ctime = np.nan
-    if not np.isnan(ux_ctime) and np.isnan(ctime):
-        if verbose: print(f"CTIME set based on CTIME+USEC to CTIME={ux_ctime:.6f}")
-        ctime = ux_ctime
-    if not np.isnan(do_ctime) and np.isnan(ctime):
-        if verbose: print(f"CTIME set based on DATE-OBS to CTIME={do_ctime:.6f}")
-        ctime = do_ctime
-    if not np.isnan(mjd_ctime) and np.isnan(ctime):
-        if verbose: print(f"CTIME set based on MJD-OBS to CTIME={do_ctime:.6f}")
-        ctime = mjd_ctime
-    if not np.isnan(jd_ctime) and np.isnan(ctime):
-        if verbose: print(f"CTIME set based on the JD to CTIME={do_ctime:.6f}")
-        ctime = jd_ctime
+    # CTIME+USEC, DATE-OBS, MJD-OBS, JD: validated and prioritised in one place
+    ctime = header_ctime(hdr, verbose=verbose)
 
     # old comment: this is a wrong but by far the most reliable solution (wrong:leap secs?)
     # fact: actually JD and CTIME are the same thing defined precisely this way

@@ -109,6 +109,8 @@ import sys
 import numpy as np
 from astropy.io import fits
 from pyrt.utils import badpix
+from pyrt.utils.time_utils import header_ctime, ctime_to_jd, UNIX_EPOCH_JD
+from astropy.time import Time
 from astropy.wcs import WCS
 import argparse
 from pathlib import Path
@@ -122,6 +124,9 @@ from tqdm import tqdm
 import warnings
 from astropy.wcs import FITSFixedWarning
 warnings.simplefilter('ignore', category=FITSFixedWarning)
+
+# Time keywords, rewritten in the output from the first shutter open
+TIME_KEYWORDS = ['CTIME', 'USEC', 'JD', 'DATE-OBS', 'MJD-OBS']
 
 # Keywords to copy from input files to output
 COPY_KEYWORDS = [
@@ -687,15 +692,13 @@ def update_output_header(output_file, inputs, weights, args):
                 exptime_sec = float(header[exptime_key])
                 exptime_days = exptime_sec / 86400.0
 
-                # Get start time (shutter open) - using CTIME/USEC directly
-                try:
-                    usec = float(header.get('USEC', 0))
-                    sec = float(header.get('CTIME', 0))
-                    exp = float(header.get(exptime_key, 0))
-                    sec = sec + usec/1e6
-                    exp = exp / 86400.0
-
-                    start_time_jd = 2440587.5 + sec/86400.0  # Start of exposure in JD
+                # Start time (shutter open), validated the same way cat2det does it
+                ctime = header_ctime(header, verbose=not args.quiet)
+                if np.isnan(ctime):
+                    print(f"Warning: no usable time in {f} (CTIME/DATE-OBS/MJD-OBS/JD), "
+                          f"left out of EXPSTART/EXPEND/CHARTIME")
+                else:
+                    start_time_jd = ctime_to_jd(ctime)
                     end_time_jd = start_time_jd + exptime_days
 
                     exposure_times.append({
@@ -717,9 +720,6 @@ def update_output_header(output_file, inputs, weights, args):
                     if args.t0:
                         entry['time'] = mid_time - args.t0
                     times.append(entry)
-                except (KeyError, ValueError) as e:
-                    print(f"Warning: Error processing times for {f}: {e}")
-                    continue
 
             # Collect values for keywords to copy
             for key in COPY_KEYWORDS:
@@ -738,6 +738,16 @@ def update_output_header(output_file, inputs, weights, args):
             header['EXPTIME'] = total_exptime_sec
             header['EXPSTART'] = (first_shutter_open, 'First shutter open time (JD)')
             header['EXPEND'] = (last_shutter_close, 'Last shutter close time (JD)')
+            # the combined frame starts when the first shutter opened: write all the
+            # time keywords from it, so that whichever one a reader picks, it agrees
+            start_us = int(round((first_shutter_open - UNIX_EPOCH_JD) * 86400.0e6))
+            header['CTIME'] = (start_us // 1000000, 'First shutter open time (Unix)')
+            header['USEC'] = (start_us % 1000000, 'First shutter open time, microseconds')
+            header['JD'] = (first_shutter_open, 'First shutter open time (JD)')
+            header['MJD-OBS'] = (first_shutter_open - 2400000.5, 'First shutter open time (MJD)')
+            header['DATE-OBS'] = (Time(first_shutter_open, format='jd').isot, 'First shutter open time (UTC)')
+            for key in ('JD_START', 'MJD'):
+                if key in header: del header[key]
         else:
             # Fallback to summing individual exposure times
             total_exptime_sec = sum(exp['exptime_sec'] for exp in exposure_times)
@@ -796,6 +806,8 @@ def update_output_header(output_file, inputs, weights, args):
                         header[key] = value
                 elif key in ['GAIN', 'RNOISE', 'EXPTIME', 'EXPOSURE']:
                     continue  # Already calculated above
+                elif exposure_times and key in TIME_KEYWORDS:
+                    continue  # Set from the first shutter open above
                 else:
                     most_common = Counter(values).most_common(1)[0][0]
                     header[key] = most_common
@@ -910,13 +922,14 @@ def get_image_time(header):
     """Get image mid-exposure time in JD from FITS header.
 
     Args:
-        header: FITS header with CTIME, USEC, and EXPTIME (or EXPOSURE) keywords
+        header: FITS header with a time (see time_utils.header_ctime) and EXPTIME (or EXPOSURE)
 
     Returns:
         float: Mid-exposure time in Julian Date
     """
-    usec = float(header.get('USEC', 0))
-    sec = float(header.get('CTIME',0)) + usec/1e6
+    sec = header_ctime(header)
+    if np.isnan(sec):
+        raise ValueError("No usable time keyword (CTIME/DATE-OBS/MJD-OBS/JD) in header")
 
     # Try EXPTIME first, fall back to EXPOSURE (both in seconds)
     if 'EXPTIME' in header:
@@ -927,7 +940,7 @@ def get_image_time(header):
         raise ValueError("Neither EXPTIME nor EXPOSURE keyword found in header")
 
     exp = exp_sec / 86400.0  # Convert to days
-    return 2440587.5 + sec/86400.0 + exp/2.0  # Mid-exposure time in JD
+    return ctime_to_jd(sec) + exp/2.0  # Mid-exposure time in JD
 
 def calculate_brightness(time, t0, mag0, rate):
     """Calculate expected source brightness at given time.
