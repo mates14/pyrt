@@ -159,6 +159,22 @@ def write_stars_file(data, ffit, imgwcs, filename="stars"):
     # Write the table to a file
     stars_table.write(filename, format='ascii.ecsv', overwrite=True)
 
+def terms_need_schema_reference(base_terms):
+    """True when the model terms (SC, XC, F<n>) require the reference filter at schema position [1]."""
+    return ('SC' in base_terms or 'XC' in base_terms or
+            any(len(t) >= 2 and t[0] == 'F' and t[1:].isdigit() for t in base_terms))
+
+
+def user_term_names(terms):
+    """Base names of the terms in a -U string (prefixes &/#/*/., values and :n suffixes stripped)."""
+    names = set()
+    for t in (terms or '').split(','):
+        t = t.strip().lstrip('&#*.').split('=')[0].split(':')[0]
+        if t:
+            names.add(t)
+    return names
+
+
 def perform_photometric_fitting(data, options, metadata):
     """
     Perform photometric fitting on the data using forward stepwise regression,
@@ -312,8 +328,7 @@ def perform_photometric_fitting(data, options, metadata):
         base_term = term.split(':')[0] if ':' in term else term
         base_terms.add(base_term)
 
-    has_flux_terms = any(len(t) >= 2 and t[0] == 'F' and t[1:].isdigit() for t in base_terms)
-    if 'SC' in base_terms or 'XC' in base_terms or has_flux_terms:
+    if terms_need_schema_reference(base_terms):
         schema_name = metadata[0]['PHSCHEMA']
         if schema_name and schema_name in options.filter_schemas:
             schema = options.filter_schemas[schema_name]
@@ -896,6 +911,21 @@ def main():
                 available_schemas = ', '.join(options.filter_schemas.keys())
                 logging.error(f'Unknown schema "{options.schema}". Available schemas: {available_schemas}')
                 sys.exit(1)
+
+        # SC/XC/F<n> terms in -U fix the reference to schema position [1]: set it now so that
+        # every message reports the reference filter the fit will actually use
+        schema_name = det.meta.get("PHSCHEMA")
+        if (schema_name in options.filter_schemas and
+                terms_need_schema_reference(user_term_names(options.terms))):
+            ref = options.filter_schemas[schema_name][1]
+            if det.meta["PHFILTER"] != ref:
+                logging.info(f'Reference filter set to {ref} (schema {schema_name} position [1], '
+                             f'required by SC/XC/F<n> terms; heuristic choice was {det.meta["PHFILTER"]})')
+                det.meta["PHFILTER"] = ref
+                from filter_matching import get_catalog_filters
+                cf = get_catalog_filters(catalog_name)
+                if ref in cf:
+                    det.meta["PHSYSTEM"] = cf[ref].system
 
         logging.info(f'Reference filter is {det.meta["PHFILTER"]}, '
                 f'Schema: {det.meta["PHSCHEMA"]}, '

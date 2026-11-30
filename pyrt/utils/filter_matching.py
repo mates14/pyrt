@@ -117,6 +117,10 @@ def get_base_filter(det, options, catalog_name):
             'Johnson_U': 3600, 'Johnson_B': 4353, 'Johnson_V': 5477,
             'Johnson_R': 6349, 'Johnson_I': 8797, 'N': 6000
         }
+        # unfiltered / clear / luminance frames: centre of a typical CCD response
+        CLEAR_NAMES = {'BLANK', 'CLEAR', 'C', 'L', 'LUM', 'LUMINANCE', 'OPEN', 'NONE', 'EMPTY'}
+        if str(filter_name).strip().upper() in CLEAR_NAMES:
+            FILTER_WAVELENGTHS[filter_name] = 6000
 
         target_wavelength = FILTER_WAVELENGTHS.get(filter_name)
         logging.info(f"Filter {filter_name} has wavelength {target_wavelength}")
