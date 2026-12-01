@@ -59,3 +59,23 @@ def header_ctime(hdr, verbose=False):
 def ctime_to_jd(ctime):
     """Unix time (s) -> JD"""
     return UNIX_EPOCH_JD + ctime/86400.
+
+
+def point_time(start, span, t0=None):
+    """The time a light-curve point stands for, from the bin's start and its time span (same
+    units, e.g. JD and days): with the trigger time t0 known and the bin after it, the
+    logarithmic mean of the bin's ends since t0, (t2 - t1) / ln(t2 / t1) - the time at which a
+    t^-1 decay has the bin's mean flux, and the point that sits right on a log time axis (an
+    early bin of 42..91 s is at 63 s, not at 66 s or at its 42 s start); otherwise the middle.
+    Works on scalars and arrays."""
+    start = np.asarray(start, dtype=float)
+    span = np.asarray(span, dtype=float)
+    mid = start + span / 2
+    if t0 is None or not np.isfinite(t0) or t0 <= 0:
+        return mid if mid.ndim else float(mid)
+    t1 = start - t0
+    t2 = t1 + span
+    with np.errstate(invalid='ignore', divide='ignore'):
+        lm = t0 + (t2 - t1) / np.log(t2 / t1)
+    out = np.where((t1 > 0) & (span > 0) & np.isfinite(lm), lm, mid)
+    return out if out.ndim else float(out)

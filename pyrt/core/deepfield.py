@@ -324,8 +324,18 @@ def chip_or_sky(frames, ra, dec, rel, h=7):
     for f in use:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            P.append(WCS(fits.getheader(f)).all_world2pix(np.c_[ra, dec], 0))
-            imgs.append(fits.getdata(f).astype(float))
+            hd = fits.getheader(f)
+            P.append(WCS(hd).all_world2pix(np.c_[ra, dec], 0))
+            img = fits.getdata(f).astype(float)
+        # the frame's BADPIX (pixels whose dark is not trusted) are not data here either
+        try:
+            from pyrt.utils import badpix
+            by, bx = badpix.from_header(hd)
+            ok = (by < img.shape[0]) & (bx < img.shape[1])
+            img[by[ok], bx[ok]] = np.nan
+        except Exception:
+            pass
+        imgs.append(img)
     P = np.array(P)
     drift = float(np.median(np.hypot(np.ptp(P[:, :, 0], axis=0), np.ptp(P[:, :, 1], axis=0))))
     yy, xx = np.mgrid[-h:h + 1, -h:h + 1]
@@ -343,10 +353,19 @@ def chip_or_sky(frames, ra, dec, rel, h=7):
                 continue
             sb = nshift(b, (-(y - iy), -(x - ix)), order=1)[1:-1, 1:-1]
             used.append(i)
-            S.append(sb - np.median(sb[ring]))
-            C.append(cb - np.median(cb[ring]))
+            S.append(sb - np.nanmedian(sb[ring]))
+            C.append(cb - np.nanmedian(cb[ring]))
         if len(S) < 4:
             continue
+        # one frame must not decide: a pixel the dark over-subtracted by thousands of ADU in 3 of
+        # 24 frames turned the sum negative (GRB 250129A at FRAM-LL, the afterglow called a chip
+        # defect at z -61); frames whose core is not whole or is far off the others' go out
+        S, C = _clip_frames(np.array(S), core), _clip_frames(np.array(C), core)
+        good = np.all(np.isfinite(S[:, core]), axis=1)
+        if good.sum() < 4 or np.all(np.isfinite(C[:, core]), axis=1).sum() < 4:
+            continue
+        S = list(S[good])
+        used = [u for u, g in zip(used, good) if g]
         v, e = _halves_shift(S, core | (rr <= 3), ring)
         Pk = P[used, k]
         n2 = len(Pk) // 2
@@ -354,11 +373,33 @@ def chip_or_sky(frames, ra, dec, rel, h=7):
         mv[k] = float(np.hypot(*v))
         # significant, and not the chip drift (a coadded bad pixel moves like that in sky stacks)
         mvs[k] = min(mv[k], float(np.hypot(*(v - chip)))) / e if e > 0 else np.nan
-        S, C = np.mean(S, axis=0), np.mean(C, axis=0)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            S, C = np.nanmean(S, axis=0), np.nanmean(C, axis=0)
         bg = np.r_[S[ring], C[ring]]
-        e = np.sqrt(core.sum()) * 1.4826 * np.median(np.abs(bg - np.median(bg)))
+        bg = bg[np.isfinite(bg)]
+        e = np.sqrt(core.sum()) * 1.4826 * np.median(np.abs(bg - np.median(bg))) if bg.size else np.nan
         z[k] = (S[core].sum() - C[core].sum()) / e if e > 0 else np.nan
     return z, drift, mv, mvs
+
+
+def _clip_frames(A, core, nsig=5.0):
+    """A (frames, h, w) cutouts: a frame whose core is not all finite, or whose core sum is more
+    than nsig robust sigma off the median of the frames, set to NaN."""
+    A = A.astype(float)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        s = np.sum(A[:, core], axis=1)
+    fin = np.isfinite(s)
+    if fin.sum() >= 4:
+        m = np.median(s[fin])
+        sd = 1.4826 * np.median(np.abs(s[fin] - m))
+        bgs = 1.4826 * np.nanmedian(np.abs(A[:, ~core] - np.nanmedian(A[:, ~core]))) * np.sqrt(core.sum())
+        sd = max(sd, bgs if np.isfinite(bgs) else 0.0)
+        if sd > 0:
+            fin &= np.abs(s - m) <= nsig * sd
+    A[~fin] = np.nan
+    return A
 
 
 def _halves_shift(S, cen, ring):
@@ -369,10 +410,13 @@ def _halves_shift(S, cen, ring):
     yy, xx = np.mgrid[:S[0].shape[0], :S[0].shape[1]]
     c, sig = [], []
     for part in (S[:n], S[n:]):
-        a = np.mean(part, axis=0)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            a = np.nanmean(part, axis=0)
         bg = a[ring]
-        noise = 1.4826 * np.median(np.abs(bg - np.median(bg)))
-        w = np.clip(a, 0, None) * cen
+        bg = bg[np.isfinite(bg)]
+        noise = 1.4826 * np.median(np.abs(bg - np.median(bg))) if bg.size else 0.0
+        w = np.nan_to_num(np.clip(a, 0, None)) * cen
         f = w.sum()
         if f <= 0 or noise <= 0:
             return np.array([np.nan, np.nan]), np.nan

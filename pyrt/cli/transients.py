@@ -30,6 +30,7 @@ from pyrt.catalog.catalog import Catalog, extended_source_mask
 from pyrt.core.match_stars import apply_catalog_astrometric_corrections, compute_effective_idlimit
 from pyrt.utils.dophot_config import load_config
 from pyrt.utils import grbinfo
+from pyrt.utils.time_utils import point_time
 from pyrt.core.flares import flare_search, format_row
 
 # TRAJECTORY-BASED MOVING OBJECT TRACKING
@@ -506,6 +507,8 @@ def afterglow_report(trans, mags, flare_rec, nframes, meta, options, cat=None):
     trigger = grbinfo.get_trigger(meta.get('TARGET'), meta=meta) if meta is not None else None
     if trigger is not None and trigger['t0'] is None:
         trigger = None
+    # light-curve points at the log-mean time of their bins since T0 (the middle without one)
+    tj0 = float(trigger['jd0']) if trigger is not None and np.isfinite(trigger.get('jd0', np.nan)) else None
     # the frames, light: positions, magnitudes, times
     fr = []
     for arg in options.files:
@@ -521,7 +524,7 @@ def afterglow_report(trans, mags, flare_rec, nframes, meta, options, cat=None):
         # the errors scaled as the candidates' are (MAGERR_CALIB vs the scatter dophot found)
         w = t.meta.get('WSSRNDF')
         esc = np.sqrt(w) if w is not None and np.isfinite(w) and w > 0 else 1.0
-        fr.append(dict(jd=t.meta['JD'] + t.meta.get('EXPTIME', 0)/2.0/86400.0, rlc=rlc,
+        fr.append(dict(jd=point_time(t.meta['JD'], t.meta.get('EXPTIME', 0)/86400.0, tj0), rlc=rlc,
                        ra=np.asarray(t['ALPHA_J2000'], float), dec=np.asarray(t['DELTA_J2000'], float),
                        mag=np.asarray(t['MAG_CALIB'], float), err=esc*np.asarray(t['MAGERR_CALIB'], float)))
     def lightcurve(ra, dec):
@@ -537,7 +540,7 @@ def afterglow_report(trans, mags, flare_rec, nframes, meta, options, cat=None):
         lc = mags[oo['INDEX']]
         move = float(np.hypot(oo['ALPHA_MOV']*np.cos(np.radians(oo['DELTA_J2000'])), oo['DELTA_MOV']))  # [arcsec/h]
         ra, dec = float(np.mean(lc['ALPHA_J2000'])), float(np.mean(lc['DELTA_J2000']))
-        jd, m, e = lightcurve(ra, dec) if fr else (np.asarray(lc['JD']) + np.asarray(lc['EXPTIME'])/2.0/86400.0,
+        jd, m, e = lightcurve(ra, dec) if fr else (point_time(np.asarray(lc['JD']), np.asarray(lc['EXPTIME'])/86400.0, tj0),
                                                     np.asarray(lc['MAG_CALIB']), np.asarray(lc['MAGERR_CALIB']))
         catmag = np.full(len(m), np.nanmedian(np.asarray(lc['CATMAG'], float)) if np.sum(np.isfinite(np.asarray(lc['CATMAG'], float))) > len(lc)/2 else np.nan)
         cands.append(dict(RA=np.array([ra]), DEC=np.array([dec]), MOTION=float(oo['DPOS']), MOVE=move,
@@ -895,6 +898,8 @@ def main():
             t0 = try_grbt0(det.meta['TARGET'], meta=det.meta)
             if det.meta['JD']+det.meta['EXPTIME']/2.0/86400.0-t0 > 0.5:
                 continue
+        tj0_det = try_grbt0(det.meta['TARGET'], meta=det.meta) or None
+        jd_point = point_time(det.meta['JD'], det.meta['EXPTIME']/86400.0, tj0_det)
 
         #if det.meta['CTIME'] < mintime: mintime = det.meta['CTIME']
         #if det.meta['CTIME']+det.meta['EXPTIME'] > maxtime: maxtime = det.meta['CTIME']+det.meta['EXPTIME']
@@ -1127,7 +1132,7 @@ def main():
                     others = others[np.isfinite(others)]
                     contam = 2.5*np.log10(1 + np.sum(10**(-0.4*(others - expect[own][0])))) if len(others) else 0.0
                     if contam < 0.03:
-                        flare_rec.append((len(flare_frames), det.meta['JD'] + det.meta['EXPTIME']/2.0/86400.0,
+                        flare_rec.append((len(flare_frames), jd_point,
                             cat['radeg'][ci], cat['decdeg'][ci], magdet, errscale*errdet, expect[own][0], catmag[ci],
                             catcolors[0][ci], catcolors[1][ci], catcolors[2][ci], catcolors[3][ci],
                             cat_pm[ci], d['X_IMAGE'], d['Y_IMAGE'], imglim, str(det.meta.get('FILTER', ''))))
@@ -1319,7 +1324,7 @@ def main():
 
         print('Comparison to %s produced %d candidates (%d of them brightened catalogued stars)'%(catname, len(candx), np.sum(np.isfinite(candcat))))
         if not (options.no_flares and options.no_afterglow):   # (the afterglow part takes its frame floors from these too)
-            flare_frames.append([arg, det.meta['JD'] + det.meta['EXPTIME']/2.0/86400.0, str(det.meta.get('FILTER', ''))])
+            flare_frames.append([arg, jd_point, str(det.meta.get('FILTER', ''))])
             if flare_meta is None:
                 flare_meta = dict(det.meta)
                 flare_meta['COLOR_NAMES'] = ["%s-%s"%(schema[k%len(schema)], schema[(k+1)%len(schema)]) for k in range(3)]
