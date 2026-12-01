@@ -456,6 +456,18 @@ def near_trigger(trigger, ra, dec):
     return d <= max(NEAR_TRIGGER_BOX*box*3600, NEAR_TRIGGER_MIN)
 
 
+FLARE_CONTAM = 0.1   # [mag] most neighbour light in the aperture for a star in the flare search
+LEAK_WING = 1.3      # PSF sigma of the leak estimate relative to the Gaussian of the FWHM (wings)
+
+
+def aperture_leak(dist, aperture, fwhm):
+    """Fraction of a star's light falling in a circular aperture (radius `aperture`) centred
+    `dist` away (pixels), for a Gaussian PSF widened by LEAK_WING: the Rice CDF."""
+    from scipy.stats import rice
+    s = LEAK_WING * fwhm / 2.3548
+    return rice.cdf(aperture / s, np.asarray(dist, dtype=np.float64) / s)
+
+
 def compare_to_catalog(magdet, errdet, expect, dist, single, extended, blend_r, blend_margin, galaxy_margin):
     """Best catalog explanation of a detected magnitude `magdet` (error `errdet`).
 
@@ -681,6 +693,7 @@ def deep_check(res, options):
 
 
 CATALOG_KINK = 0.3   # [mag] both colours around the band, opposite signs: the band's catalogue magnitude is wrong
+CATALOG_DECAY = 5.0  # [sigma] a decay this significant is light whatever the catalogue says (the field's tail ~3.5)
 
 
 def catalog_check(res, meta):
@@ -692,6 +705,8 @@ def catalog_check(res, meta):
     candidate loses its class."""
     if res is None or not len(res) or meta is None:
         return
+    if 'CATFAULT' not in res.colnames:
+        res['CATFAULT'] = np.zeros(len(res), dtype=bool)
     names = list(meta.get('COLOR_NAMES') or [])
     band = meta.get('PHFILTER')
     # the colours ending and starting with the calibration band (a-band, band-b)
@@ -703,9 +718,18 @@ def catalog_check(res, meta):
     for i in np.where(np.isin(np.asarray(res['CLASS']).astype(str), ['FLARE', 'FLARE?']))[0]:
         a, b = float(res[ca][i]), float(res[cb][i])
         if np.isfinite(a) and np.isfinite(b) and a*b < 0 and min(abs(a), abs(b)) > CATALOG_KINK:
-            print("flares: %.5f %+.5f %s dropped: catalogue %s inconsistent with its neighbours (%s=%.2f %s=%.2f)"
-                  % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i], band, names[into[0]], a, names[outof[0]], b))
-            res['CLASS'][i] = ''
+            res['CATFAULT'][i] = True
+            # a wrong catalogue magnitude makes a constant offset, never a fading: a significant
+            # decay is kept, its excess flagged as unreliable (EP 261124.104 at SBT: ATLAS
+            # r-i = -1.34 for an M dwarf, excess +1.6 of which ~1.2 catalogue, decay 18.9 sigma)
+            zd = float(res['Z_DECAY'][i])
+            keep = np.isfinite(zd) and zd >= CATALOG_DECAY
+            print("flares: %.5f %+.5f %s %s: catalogue %s inconsistent with its neighbours (%s=%.2f %s=%.2f)%s"
+                  % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i], 'kept' if keep else 'dropped',
+                     band, names[into[0]], a, names[outof[0]], b,
+                     ', but it decays (%.1f sigma); excess unreliable' % zd if keep else ''))
+            if not keep:
+                res['CLASS'][i] = ''
 
 
 def flare_report(flare_rec, flare_frames, meta, options):
@@ -1121,19 +1145,23 @@ def main():
             expect_dist = pair_dist[pair_start:pair_start+len(bi)]
             pair_start += len(bi)
 
-            # flare search: one identified catalogued star, no neighbour light worth >0.03 mag
+            # flare search: one identified catalogued star; the light of its catalogued neighbours
+            # that falls in the aperture is added to the expectation (up to FLARE_CONTAM mag, half
+            # of it as an extra error). Dropping every star with >0.03 mag of neighbours lost
+            # the EP 261124.104 flare star at SBT (3.1"/px: a 14.3 mag neighbour at 3.1 px).
             if not (options.no_flares and options.no_afterglow) and len(i) == 1 and errdet < 1.091/options.siglim \
                     and not (d['X_IMAGE'] < options.frame or d['Y_IMAGE'] < options.frame
                              or d['X_IMAGE'] > d.meta['IMGAXIS1']-options.frame or d['Y_IMAGE'] > d.meta['IMGAXIS2']-options.frame):
                 ci = int(i[0])
                 own = expect_cat == ci
                 if np.any(own) and not extended[ci] and np.isfinite(catmag[ci]) and np.isfinite(expect[own][0]):
-                    others = expect[~own]
-                    others = others[np.isfinite(others)]
-                    contam = 2.5*np.log10(1 + np.sum(10**(-0.4*(others - expect[own][0])))) if len(others) else 0.0
-                    if contam < 0.03:
+                    ok = ~own & np.isfinite(expect)
+                    leak = aperture_leak(expect_dist[ok], det.meta.get('APERTURE', det.meta['FWHM']), det.meta['FWHM'])
+                    contam = 2.5*np.log10(1 + np.sum(leak*10**(-0.4*(expect[ok] - expect[own][0])))) if np.any(ok) else 0.0
+                    if contam < FLARE_CONTAM:
                         flare_rec.append((len(flare_frames), jd_point,
-                            cat['radeg'][ci], cat['decdeg'][ci], magdet, errscale*errdet, expect[own][0], catmag[ci],
+                            cat['radeg'][ci], cat['decdeg'][ci], magdet, np.hypot(errscale*errdet, contam/2.0),
+                            expect[own][0] - contam, catmag[ci],
                             catcolors[0][ci], catcolors[1][ci], catcolors[2][ci], catcolors[3][ci],
                             cat_pm[ci], d['X_IMAGE'], d['Y_IMAGE'], imglim, str(det.meta.get('FILTER', ''))))
 

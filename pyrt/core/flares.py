@@ -444,7 +444,9 @@ def format_row(r, color_names=('C0', 'C1', 'C2')):
              if np.isfinite(r['TREND']) else "no trend (1 frame)")
     box = ("%.1f' = %.2f box" % (r['DIST'], r['DIST_BOX'])) if np.isfinite(r['DIST_BOX']) else "no trigger"
     cols = " ".join("%s=%.2f" % (n, r[c]) for n, c in zip(color_names, ('C0', 'C1', 'C2')) if np.isfinite(r[c]))
-    flags = ",".join(f for f, v in (('red', r['RED']), ('dwarf', r['DWARF']), ('inbox', r['INBOX'])) if v)
+    catfault = r['CATFAULT'] if 'CATFAULT' in r.colnames else False
+    flags = ",".join(f for f, v in (('red', r['RED']), ('dwarf', r['DWARF']), ('inbox', r['INBOX']),
+                                    ('catfault', catfault)) if v)
     decay = ("decay %.1fσ tau %.0f min, flare %+.2f now, %+.2f in %.0f min" % (r['Z_DECAY'], r['TAU'], r['FLARE_NOW'],
              r['FLARE_NEXT'], PREDICT*60) if np.isfinite(r['TAU']) else "no decay")
     return ("%-6s %.5f %+.5f mag %.2f excess %+.3f±%.3f (%.1fσ, max %+.3f, now %+.3f) fading %s %s S=%.1f+%.1f | "
