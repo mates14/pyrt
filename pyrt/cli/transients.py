@@ -732,6 +732,47 @@ def catalog_check(res, meta):
                 res['CLASS'][i] = ''
 
 
+VSX_RADIUS = 5.0   # [arcsec]
+VSX_MARGIN = 0.2   # [mag] a periodic variable "flaring" by more than its catalogued amplitude plus this is light
+
+
+def vsx_check(res):
+    """Known variables (AAVSO VSX, pyrt.core.vsx).  Flare stars are themselves catalogued as
+    variables -- UV, BY, ROT, and often as EW/E/SR by surveys that saw their spots or flares -- so
+    a match alone never removes a candidate.  Dropped only: a candidate that is not a red dwarf,
+    whose every VSX type is periodic (pulsating, eclipsing), brightening no more than the
+    catalogued amplitude + VSX_MARGIN (ORM 102838, IceCube 260708.964: an RRab, amplitude 0.64,
+    on its descending branch, 15.73 -> 16.02 in 2 h, read as a +0.33 mag flare).  Every other
+    match is kept with the VSX type and name in the VSX column."""
+    if res is None or not len(res):
+        return
+    from pyrt.core import vsx
+    if 'VSX' not in res.colnames:
+        res['VSX'] = np.full(len(res), '', dtype='U48')
+    idx = np.where(np.asarray(res['CLASS']).astype(str) != '')[0]
+    if not len(idx):
+        return
+    if vsx.load() is None:
+        print("flares: no VSX catalogue at %s, known variables not checked" % vsx.VSX_PATH)
+        return
+    found = vsx.match(np.asarray(res['ALPHA_J2000'])[idx], np.asarray(res['DELTA_J2000'])[idx], radius=VSX_RADIUS)
+    for i, m in zip(idx, found):
+        if m is None:
+            continue
+        res['VSX'][i] = ("%s %s" % (m['vtype'], m['name']))[:48]
+        exmax = float(res['EXCESS_MAX'][i])
+        within = not np.isfinite(m['amp']) or not np.isfinite(exmax) or exmax <= m['amp'] + VSX_MARGIN
+        mdwarf = bool(res['RED'][i]) and bool(res['DWARF'][i])
+        drop = vsx.is_periodic(m['vtype']) and within and not mdwarf
+        print("flares: %.5f %+.5f %s %s: VSX %s %s (amplitude %s, period %s d, %.1f\"), max excess %+.2f%s"
+              % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i], 'dropped' if drop else 'kept',
+                 m['name'], m['vtype'], '%.2f' % m['amp'] if np.isfinite(m['amp']) else '?',
+                 '%.6g' % m['period'] if np.isfinite(m['period']) else '?', m['sep'], exmax,
+                 ', a red dwarf' if mdwarf else ''))
+        if drop:
+            res['CLASS'][i] = ''
+
+
 def flare_report(flare_rec, flare_frames, meta, options):
     """Flare-star search over all frames (pyrt.core.flares), writes flares.ecsv and flares.reg."""
     if len(flare_rec) == 0 or meta is None:
@@ -755,6 +796,7 @@ def flare_report(flare_rec, flare_frames, meta, options):
     t_first = min(f[1] for f in flare_frames)
     deep_check(res, options)
     catalog_check(res, meta)
+    vsx_check(res)
     print("*** FLARES START ***")
     if trigger is not None:
         print("Trigger %s: T0 %s, %.5f %+.5f, error box %.2f', first frame at T0+%.1f min"

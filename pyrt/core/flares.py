@@ -449,8 +449,9 @@ def format_row(r, color_names=('C0', 'C1', 'C2')):
                                     ('catfault', catfault)) if v)
     decay = ("decay %.1fσ tau %.0f min, flare %+.2f now, %+.2f in %.0f min" % (r['Z_DECAY'], r['TAU'], r['FLARE_NOW'],
              r['FLARE_NEXT'], PREDICT*60) if np.isfinite(r['TAU']) else "no decay")
+    known = (" | VSX %s" % r['VSX']) if 'VSX' in r.colnames and r['VSX'] else ""
     return ("%-6s %.5f %+.5f mag %.2f excess %+.3f±%.3f (%.1fσ, max %+.3f, now %+.3f) fading %s %s S=%.1f+%.1f | "
             "%s colx %.2f pm %.0f mas/y H=%.1f | %s [%s] n=%d/%.1f min"
             % (r['CLASS'] or '-', r['ALPHA_J2000'], r['DELTA_J2000'], r['MAG_CALIB'], r['EXCESS'], r['EXCESS_ERR'],
                r['Z_EX'], r['EXCESS_MAX'], r['EXCESS_LAST'], trend, decay, r['S'], r['PRIOR'], cols, r['COLX'], r['PM'],
-               r['HRPM'], box, flags, r['NUM'], r['SPAN']))
+               r['HRPM'], box, flags, r['NUM'], r['SPAN']) + known)
