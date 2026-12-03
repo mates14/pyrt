@@ -20,12 +20,12 @@ _cache = {}
 
 
 def _npz_path(path):
-    cand = os.path.splitext(path)[0] + '.npz'
+    cand = os.path.splitext(path)[0] + '-v2.npz'
     if os.access(os.path.dirname(cand) or '.', os.W_OK):
         return cand
     d = os.path.expanduser('~/.cache/pyrt')
     os.makedirs(d, exist_ok=True)
-    return os.path.join(d, 'vsx.npz')
+    return os.path.join(d, 'vsx-v2.npz')
 
 
 def load(path=VSX_PATH):
@@ -51,7 +51,8 @@ def load(path=VSX_PATH):
         dec = np.asarray(t['dec'], dtype=np.float64)
         o = np.argsort(dec)
         np.savez(npz, ra=np.asarray(t['ra'], dtype=np.float64)[o], dec=dec[o],
-                 name=np.asarray(t['name']).astype('U30')[o], vtype=np.asarray(t['vtype']).astype('U30')[o],
+                 name=np.char.encode(np.asarray(t['name']).astype(str), 'ascii', 'replace').astype('S30')[o],
+                 vtype=np.char.encode(np.asarray(t['vtype']).astype(str), 'ascii', 'replace').astype('S30')[o],
                  amp=amp[o].astype(np.float32), period=per[o])
     z = np.load(npz)
     cat = {k: z[k] for k in z.files}
@@ -75,7 +76,7 @@ def match(ra, dec, radius=5.0, path=VSX_PATH):
         j = int(np.argmin(sep))
         if sep[j] <= r:
             k = lo + j
-            out[i] = dict(name=str(cat['name'][k]).strip(), vtype=str(cat['vtype'][k]).strip(),
+            out[i] = dict(name=cat['name'][k].decode().strip(), vtype=cat['vtype'][k].decode().strip(),
                           amp=float(cat['amp'][k]), period=float(cat['period'][k]), sep=float(sep[j])*3600.0)
     return out
 
