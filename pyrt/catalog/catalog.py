@@ -351,9 +351,27 @@ class Catalog(astropy.table.Table):
         logging.info(f"Querying catalog: {self._catalog_name} ({config.get('description', 'no description')})")
         result: Optional[astropy.table.Table] = None
 
-        # Get catalog data
+        # Get catalog data: through the shared on-disk cache (pyrt.catalog.cache) - the local
+        # ATLAS by region (half-extents, cut as the direct query cuts), the rest by exact request
+        from pyrt.catalog import cache as _cache
+        p = self._query_params
         if self._catalog_name == self.ATLAS:
-            result = self._get_atlas_local()
+            def _fetch(w, h):
+                old = (p.width, p.height)
+                p.width, p.height = w, h
+                try:
+                    return self._get_atlas_local()
+                finally:
+                    p.width, p.height = old
+            key = f"{self._catalog_name}_m{p.mlim:.2f}_{p.atlas_dir}"
+            result = _cache.rect('rect', key, p.ra, p.dec, p.width, p.height, _fetch)
+        elif self._catalog_name in (self.PANSTARRS, self.GAIA, self.ATLAS_VIZIER, self.USNOB, self.SDSS) \
+                and p.ra is not None and p.dec is not None:
+            key = f"{self._catalog_name}_{p.ra:.5f}_{p.dec:+.5f}_{p.width:.5f}_{p.height:.5f}_m{p.mlim:.2f}"
+            getter = {self.PANSTARRS: self._get_panstarrs_data, self.GAIA: self._get_gaia_data,
+                      self.ATLAS_VIZIER: self._get_atlas_vizier, self.USNOB: self._get_usnob_data,
+                      self.SDSS: self._get_sdss_data}[self._catalog_name]
+            result = _cache.exact('exact', key, getter)
         elif self._catalog_name == self.ATLAS_VIZIER:
             result = self._get_atlas_vizier()
         elif self._catalog_name == self.PANSTARRS:
