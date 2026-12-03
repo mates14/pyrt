@@ -386,7 +386,14 @@ class zpnfit(termfit.termfit):
                 logging.warning(f"{output} does not exist, no WCS header written")
                 return
             logging.info(f"Writing new WCS header into {output}")
-            write_wcs_keywords(output, is_file=True)
+            # one open/flush: fits.delval/setval per keyword (~370 of them) re-read, verified
+            # and rewrote the whole file each time -- 6 s of the 8 s pyrt-mproject spent on a
+            # ZPN frame
+            with fits.open(output, mode='update') as hdul:
+                hdr = hdul[0].header
+                if clean_header and 'COMMENT' in hdr:
+                    del hdr['COMMENT']      # all of them, as fits.delval did
+                write_wcs_keywords(hdr, is_file=False)
         elif isinstance(output, dict):
             write_wcs_keywords(output, is_file=False)
             return output

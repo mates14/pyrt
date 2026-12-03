@@ -48,7 +48,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 import subprocess
-from pyrt.cli.zpn_to_tan import zpn_to_tan_mesh
+from pyrt.cli.zpn_to_tan import zpn_to_tan_mesh, MESH_GRID
 
 # This is to silence a particular annoying warning (MJD not present in a fits file)
 import warnings
@@ -173,7 +173,11 @@ def check_projection_handling(header, force_convert=False):
             - 'unsupported: <error>': Projection is not supported at all
     """
     wcs = WCS(header)
-    proj_type = wcs.wcs.ctype[0].split('-')[-1]
+    # the projection code is characters 5-8 of CTYPE ('RA---TAN-SIP' -> 'TAN'): the last
+    # '-' field is the distortion ('SIP'), which mProjectPP reads itself -- taking it for the
+    # projection sent every TAN-SIP frame through the mesh fit (7.5 s of 8.7 s per frame,
+    # the result identical to 1e-10)
+    proj_type = wcs.wcs.ctype[0][5:8].strip('-')
 
     # Check for old-style distortion coefficients (PV_i_j keywords)
     # These cause Montage and astropy to interpret projections differently
@@ -261,7 +265,7 @@ def main():
             temp_fits = os.path.join(tmpdir, 'input_tan.fits')
             shutil.copy2(args.input_file, temp_fits)
             try:
-                fitter, rms = zpn_to_tan_mesh(header, ngrid=200, sip_order=args.sip_order)
+                fitter, rms = zpn_to_tan_mesh(header, ngrid=MESH_GRID, sip_order=args.sip_order)
                 fitter.write(temp_fits)
                 write_status(args.status,
                     f"Input: converted {header['CTYPE1'][5:]} to TAN+SIP (RMS {rms:.3f} px)")
@@ -279,7 +283,7 @@ def main():
         if tmpl_handling == 'convert':
             temp_hdr = os.path.join(tmpdir, 'template_tan.hdr')
             try:
-                fitter, rms = zpn_to_tan_mesh(tmpl_header, ngrid=200, sip_order=args.sip_order)
+                fitter, rms = zpn_to_tan_mesh(tmpl_header, ngrid=MESH_GRID, sip_order=args.sip_order)
                 write_template_hdr(fitter,
                                    tmpl_header['NAXIS1'], tmpl_header['NAXIS2'],
                                    temp_hdr)
