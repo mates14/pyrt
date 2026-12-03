@@ -669,8 +669,12 @@ def deep_check(res, options):
     """The deep image (--deep, the sum of the bins) must show the brightening too: a star near
     the bins' limit is measured too bright on average (noise and the selection of the
     measurable bins) while its sum is not -- EP 53267, a 17.6 mag star at +0.7 mag in every
-    step, 17.58 in the deep image.  Such a candidate loses its class."""
-    if not options.deep or res is None or not len(res):
+    step, 17.58 in the deep image.  Such a candidate is flagged DEEPBIAS (shown, never counted)."""
+    if res is None or not len(res):
+        return
+    if 'DEEPBIAS' not in res.colnames:
+        res['DEEPBIAS'] = np.zeros(len(res), dtype=bool)
+    if not options.deep:
         return
     try:
         deep = drop_forced(astropy.table.Table.read(options.deep, format='ascii.ecsv'))
@@ -687,9 +691,9 @@ def deep_check(res, options):
             continue
         gap = dmag[j] - float(r['MAG_CALIB'])
         if gap > max(0.3, 0.5*float(r['EXCESS'])):
-            print("flares: %.5f %+.5f %s dropped: the bins average %.2f, their sum (deep) %.2f -- a faint-end bias, not light"
+            print("flares: %.5f %+.5f %s flagged: the bins average %.2f, their sum (deep) %.2f -- a faint-end bias, not light"
                   % (r['ALPHA_J2000'], r['DELTA_J2000'], r['CLASS'], r['MAG_CALIB'], dmag[j]))
-            res['CLASS'][i] = ''
+            res['DEEPBIAS'][i] = True
 
 
 CATALOG_KINK = 0.3   # [mag] both colours around the band, opposite signs: the band's catalogue magnitude is wrong
@@ -702,7 +706,7 @@ def catalog_check(res, meta):
     both its neighbours by more than CATALOG_KINK -- the colours across it of opposite signs -- is
     a catalogue fault, no stellar spectrum does that (sbt-64517: ATLAS g 12.88, r 13.79, i 11.77
     for a Gaia G = 12.09 star; measured r 12.06 -- a constant +0.44 mag "flare").  Such a
-    candidate loses its class."""
+    candidate is flagged CATFAULT; the report counts it only when it decays (CATALOG_DECAY)."""
     if res is None or not len(res) or meta is None:
         return
     if 'CATFAULT' not in res.colnames:
@@ -725,11 +729,9 @@ def catalog_check(res, meta):
             zd = float(res['Z_DECAY'][i])
             keep = np.isfinite(zd) and zd >= CATALOG_DECAY
             print("flares: %.5f %+.5f %s %s: catalogue %s inconsistent with its neighbours (%s=%.2f %s=%.2f)%s"
-                  % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i], 'kept' if keep else 'dropped',
+                  % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i], 'kept' if keep else 'flagged, does not count',
                      band, names[into[0]], a, names[outof[0]], b,
                      ', but it decays (%.1f sigma); excess unreliable' % zd if keep else ''))
-            if not keep:
-                res['CLASS'][i] = ''
 
 
 VSX_RADIUS = 5.0   # [arcsec]

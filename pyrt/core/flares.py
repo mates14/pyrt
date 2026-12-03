@@ -422,8 +422,15 @@ def flare_search(rec, trigger=None, red_margin=0.05, flare_sig=5.0, window=None,
     end = res['EXCESS'] + tr*span
     end_err = np.sqrt(res['EXCESS_ERR']**2 + (np.nan_to_num(res['TREND_ERR'])*span)**2)
     res['EXCESS_END'] = end
-    sane = ~(res['EXCESS_LAST'] < -2*res['LAST_ERR']) & ~(end < -2*end_err)
-    base = (res['Z_EX'] >= 1.5) & solid & sane & (res['NHIGH'] >= MIN_HIGH)
+    # a resolved decay (not one bright bin: tau above the grid minimum, several high points) is
+    # exponential, and a line through it overshoots below zero at the end of a long span (LP 296-57,
+    # ORM 106171, EP 260905: +0.80 - 0.50 mag/h x 2.1 h = -0.26, 2.3 sigma, a FLARE in steps 0-4
+    # lost in 5-6); one bright bin is not (ORM 100383: four stars on a satellite trail, tau 1 min)
+    resolved = (zd >= 3) & (np.nan_to_num(np.array(res['TAU'], dtype=np.float64)) > 1.5*TAUS[0]*60) & (res['NHIGH'] >= 3)
+    sane = ~(res['EXCESS_LAST'] < -2*res['LAST_ERR']) & (~(end < -2*end_err) | resolved)
+    # not sane: classified all the same, flagged ENDLOW -- the report shows it, it does not count
+    res['ENDLOW'] = ~sane
+    base = (res['Z_EX'] >= 1.5) & solid & (res['NHIGH'] >= MIN_HIGH)
     # a constant excess (no decay yet) only near the trigger: it may be the X-ray source;
     # elsewhere in the field a flare has to show its decay (FLARE).  Without a trigger
     # position, everywhere.  (GRB 230818A: faint red stars far from a 0.06' Swift box.)
@@ -447,7 +454,9 @@ def format_row(r, color_names=('C0', 'C1', 'C2')):
     catfault = r['CATFAULT'] if 'CATFAULT' in r.colnames else False
     flags = ",".join(f for f, v in (('red', r['RED']), ('dwarf', r['DWARF']), ('inbox', r['INBOX']),
                                     ('catfault', catfault),
-                                    ('knownvar', r['KNOWNVAR'] if 'KNOWNVAR' in r.colnames else False)) if v)
+                                    ('knownvar', r['KNOWNVAR'] if 'KNOWNVAR' in r.colnames else False),
+                                    ('endlow', r['ENDLOW'] if 'ENDLOW' in r.colnames else False),
+                                    ('deepbias', r['DEEPBIAS'] if 'DEEPBIAS' in r.colnames else False)) if v)
     decay = ("decay %.1fσ tau %.0f min, flare %+.2f now, %+.2f in %.0f min" % (r['Z_DECAY'], r['TAU'], r['FLARE_NOW'],
              r['FLARE_NEXT'], PREDICT*60) if np.isfinite(r['TAU']) else "no decay")
     known = (" | VSX %s" % r['VSX']) if 'VSX' in r.colnames and r['VSX'] else ""
