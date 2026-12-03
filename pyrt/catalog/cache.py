@@ -25,6 +25,7 @@ ENABLED = CACHE_DIR.lower() not in ('off', 'no', '0', '')
 ENLARGE = 1.25            # a miss is fetched this much larger (half-extents)
 INCOMPLETE_AGE = 3600.0   # [s] an incomplete entry is retried after this
 MAX_BYTES = 4e9           # pruned, oldest first, above this
+MLIM_STEP = 0.5           # a miss is fetched this much fainter (and to the next half magnitude)
 
 
 def _dir(kind, key):
@@ -134,27 +135,39 @@ def _prune():
             pass
 
 
-def rect(kind, key, ra, dec, width, height, fetch):
+def rect(kind, key, ra, dec, width, height, fetch, mlim=None, magcut=None):
     """The table for the rectangle (ra, dec, half-extents width, height) from the cache, or
-    fetch(width', height') of a larger one stored and cut.  fetch returns a table with radeg,
-    decdeg (None or an empty table: not cached, possibly a failure)."""
+    fetch(width', height'[, mlim']) of a larger one stored and cut.  fetch returns a table with
+    radeg, decdeg (None or an empty table: not cached, possibly a failure).  With mlim, an entry
+    fetched to a fainter limit serves too, cut by magcut(table, mlim) (a miss is fetched
+    MLIM_STEP fainter, so that the next frame's limit still hits)."""
     if not ENABLED or ra is None or dec is None:
-        return fetch(width, height)
+        return fetch(width, height) if mlim is None else fetch(width, height, mlim)
     req = rect_outline(ra, dec, width, height)
     for path, vals, inc in _entries(kind, key):
-        if len(vals) != 4 or not _usable(path, inc):
+        if len(vals) != (4 if mlim is None else 5) or not _usable(path, inc):
             continue
-        cra, cdec, cw, ch = vals
+        cra, cdec, cw, ch = vals[:4]
+        if mlim is not None and vals[4] < mlim - 1e-6:
+            continue
         dr, dd, front = _gc_offsets(cra, cdec, *req)
         if np.all(front) and np.all(np.abs(dr) <= cw) and np.all(np.abs(dd) <= ch):
             t = _load(path)
             if t is not None:
-                return cut_rect(t, ra, dec, width, height)
+                t = cut_rect(t, ra, dec, width, height)
+                return t if mlim is None or vals[4] <= mlim + 1e-6 else magcut(t, mlim)
     w2, h2 = width * ENLARGE, height * ENLARGE
-    t = fetch(w2, h2)
+    if mlim is None:
+        t = fetch(w2, h2)
+        name = '%.6f_%+.6f_%.6f_%.6f' % (ra, dec, w2, h2)
+    else:
+        m2 = np.ceil((mlim + MLIM_STEP) * 2) / 2
+        t = fetch(w2, h2, m2)
+        name = '%.6f_%+.6f_%.6f_%.6f_%.2f' % (ra, dec, w2, h2, m2)
     if t is not None and len(t):
-        _store(kind, key, '%.6f_%+.6f_%.6f_%.6f' % (ra, dec, w2, h2), t)
-    return cut_rect(t, ra, dec, width, height)
+        _store(kind, key, name, t)
+    t = cut_rect(t, ra, dec, width, height)
+    return t if mlim is None or t is None or not len(t) else magcut(t, mlim)
 
 
 def cone_get(kind, key, ra, dec, radius):

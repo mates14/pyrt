@@ -356,15 +356,20 @@ class Catalog(astropy.table.Table):
         from pyrt.catalog import cache as _cache
         p = self._query_params
         if self._catalog_name == self.ATLAS:
-            def _fetch(w, h):
-                old = (p.width, p.height)
-                p.width, p.height = w, h
+            def _fetch(w, h, m):
+                old = (p.width, p.height, p.mlim)
+                p.width, p.height, p.mlim = w, h, m
                 try:
                     return self._get_atlas_local()
                 finally:
-                    p.width, p.height = old
-            key = f"{self._catalog_name}_m{p.mlim:.2f}_{p.atlas_dir}"
-            result = _cache.rect('rect', key, p.ra, p.dec, p.width, p.height, _fetch)
+                    p.width, p.height, p.mlim = old
+            def _magcut(t, m):        # atlas -mlim: the brightest of g, r, i <= m (atlas itself drops
+                                      # some stars exactly at m, by rounding: 0-5 of thousands)
+                g, r, i = (np.asarray(t[c], float) for c in ('Sloan_g', 'Sloan_r', 'Sloan_i'))
+                return t[np.fmin(np.fmin(g, r), i) <= m]
+            key = f"{self._catalog_name}_{p.atlas_dir}"
+            result = _cache.rect('atlas', key, p.ra, p.dec, p.width, p.height, _fetch,
+                                 mlim=p.mlim, magcut=_magcut)
         elif self._catalog_name in (self.PANSTARRS, self.GAIA, self.ATLAS_VIZIER, self.USNOB, self.SDSS) \
                 and p.ra is not None and p.dec is not None:
             key = f"{self._catalog_name}_{p.ra:.5f}_{p.dec:+.5f}_{p.width:.5f}_{p.height:.5f}_m{p.mlim:.2f}"
