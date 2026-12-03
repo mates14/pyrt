@@ -1139,6 +1139,15 @@ def compute_weights(files, gain, t0, mag0, rate, uniform=False, photometry=None,
     else:
         return weights, skipped
 
+def _mproject(argv, quiet):
+    """pyrt-mproject (mProjectPX) in this process: (returncode, stdout, stderr)."""
+    from pyrt.cli.mProjectPX import run
+    rc, out, err = run(argv)
+    if not quiet and out:
+        print(out, end='' if out.endswith('\n') else '\n')
+    return rc, out, err
+
+
 def process_single_image(input_data):
     """Process a single image and its weight map if present.
 
@@ -1276,22 +1285,16 @@ def process_single_image(input_data):
         # Project the image
         if not quiet:
             print(proj_tool, output_weighted)
-        result = subprocess.run([
-            proj_tool,
-            "-z", str(drizzle),
-            str(output_weighted),
-            str(output_proj),
-            str(skel_hdr)
-        ], stdout=subprocess.PIPE if quiet else None, stderr=subprocess.PIPE)
+        # in this process (pyrt.cli.mProjectPX.run): no second Python start-up per frame,
+        # only mProjectPP itself runs as a program
+        rc, out, err = _mproject(["-z", str(drizzle), str(output_weighted), str(output_proj), str(skel_hdr)], quiet)
 
-        if result.returncode != 0:
-            out = (result.stdout or b'').decode('utf-8', errors='replace')
-            err = (result.stderr or b'').decode('utf-8', errors='replace')
+        if rc != 0:
             if 'No overlap' in out or 'All pixels are blank' in out:
                 print(f"Warning: skipping {Path(input_file).name} — no overlap with output frame")
                 return None
             raise RuntimeError(
-                f"Failed to project image (rc={result.returncode}):\n"
+                f"Failed to project image (rc={rc}):\n"
                 f"stdout: {out}\nstderr: {err}"
             )
 
@@ -1299,16 +1302,10 @@ def process_single_image(input_data):
         if has_weight_map:
             if not quiet:
                 print(proj_tool, weight_map_weighted)
-            result = subprocess.run([
-                proj_tool,
-                "-z", str(drizzle),
-                str(weight_map_weighted),
-                str(weight_map_proj),
-                str(skel_hdr)
-            ], stdout=subprocess.PIPE if quiet else None, stderr=subprocess.PIPE)
+            rc, out, err = _mproject(["-z", str(drizzle), str(weight_map_weighted), str(weight_map_proj), str(skel_hdr)], quiet)
 
-            if result.returncode != 0:
-                raise RuntimeError(f"Failed to project weight map {weight_map_weighted} (exit {result.returncode}): {result.stderr.decode(errors='replace')}")
+            if rc != 0:
+                raise RuntimeError(f"Failed to project weight map {weight_map_weighted} (exit {rc}): {err}")
 
     # Clean up background-subtracted temp file (it has been projected into proj_dir)
     if bgsub_file is not None and Path(bgsub_file).exists():

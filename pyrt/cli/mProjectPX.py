@@ -98,7 +98,7 @@ def write_template_hdr(fitter, naxis1, naxis2, hdr_path):
         f.write("END\n")
 
 
-def parse_args():
+def parse_args(argv=None):
     """Parse command line arguments to match mProject/mProjectPP interface.
 
     Accepts all standard mProjectPP arguments plus an additional --sip-order
@@ -131,20 +131,24 @@ def parse_args():
     # our argument to tweak with the sip order
     parser.add_argument('-n', '--sip-order', help='SIP order for non-PP projections fitting', default=5, type=int)
     
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
-def write_status(status_file, message, error=False):
-    """Write status message to file if specified, and print to stdout or stderr.
+def write_status(status_file, message, error=False, log=None):
+    """Write status message to file if specified, and print to stdout or stderr
+    (or, with log, a list, collect it there as (error, message)).
 
     Args:
         status_file (str or None): Path to status file, or None to skip file output
         message (str): Status message to write
         error (bool): If True, write to stderr instead of stdout
+        log (list or None): collect instead of printing (run())
     """
     if status_file:
         with open(status_file, 'a') as f:
             f.write(message + '\n')
-    if error:
+    if log is not None:
+        log.append((error, message))
+    elif error:
         print(message, file=sys.stderr)
     else:
         print(message)
@@ -225,34 +229,45 @@ def build_mprojectpp_command(args, effective_input=None, effective_template=None
 
     return cmd
 
-def main():
+def run(argv=None):
     """Main execution function implementing the projection handling logic.
 
     Handles ZPN (or other unsupported) projections on both sides:
     - Input ZPN  → convert input FITS  to TAN+SIP temp file
     - Template ZPN → convert template .hdr to TAN+SIP temp .hdr
 
-    Exit codes:
-        0: Success
-        1: Error (file I/O, conversion, or mProjectPP execution failure)
+    Callable in-process (pyrt-combine's workers: no second Python start-up per frame).
+
+    Returns:
+        (returncode, stdout, stderr): 0 on success, 1 on an error (file I/O, conversion,
+        or mProjectPP failure); the messages and mProjectPP's own output as text
     """
-    args = parse_args()
+    args = parse_args(argv)
+    log = []
+
+    def status(msg, error=False):
+        write_status(args.status, msg, error=error, log=log)
+
+    def result(rc, out='', err=''):
+        txt_out = '\n'.join(m for e, m in log if not e) + ('\n' if log else '') + out
+        txt_err = '\n'.join(m for e, m in log if e) + err
+        return rc, txt_out, txt_err
 
     # Read input FITS header
     try:
         with fits.open(args.input_file) as hdul:
             header = hdul[args.hdu].header.copy()
     except Exception as e:
-        write_status(args.status, f"Error reading input file: {str(e)}")
-        sys.exit(1)
+        status(f"Error reading input file: {str(e)}")
+        return result(1)
 
     # Check template projection (the output grid)
     try:
         tmpl_header = read_template_header(args.template_file)
         tmpl_handling = check_projection_handling(tmpl_header)
     except Exception as e:
-        write_status(args.status, f"Error reading template file: {str(e)}")
-        sys.exit(1)
+        status(f"Error reading template file: {str(e)}")
+        return result(1)
 
     input_handling = check_projection_handling(header)
 
@@ -267,17 +282,17 @@ def main():
             try:
                 fitter, rms = zpn_to_tan_mesh(header, ngrid=MESH_GRID, sip_order=args.sip_order)
                 fitter.write(temp_fits)
-                write_status(args.status,
+                status(
                     f"Input: converted {header['CTYPE1'][5:]} to TAN+SIP (RMS {rms:.3f} px)")
                 effective_input = temp_fits
             except Exception as e:
-                write_status(args.status, f"Error converting input projection: {str(e)}")
-                sys.exit(1)
+                status(f"Error converting input projection: {str(e)}")
+                return result(1)
         elif input_handling == 'passthrough':
-            write_status(args.status, f"Input: using mProjectPP directly ({header['CTYPE1']})")
+            status(f"Input: using mProjectPP directly ({header['CTYPE1']})")
         else:
-            write_status(args.status, f"Unsupported input projection: {input_handling}")
-            sys.exit(1)
+            status(f"Unsupported input projection: {input_handling}")
+            return result(1)
 
         # Convert template (output grid) if needed
         if tmpl_handling == 'convert':
@@ -287,22 +302,31 @@ def main():
                 write_template_hdr(fitter,
                                    tmpl_header['NAXIS1'], tmpl_header['NAXIS2'],
                                    temp_hdr)
-                write_status(args.status,
+                status(
                     f"Template: converted {tmpl_header['CTYPE1'][5:]} to TAN+SIP (RMS {rms:.3f} px)")
                 effective_template = temp_hdr
             except Exception as e:
-                write_status(args.status, f"Error converting template projection: {str(e)}")
-                sys.exit(1)
+                status(f"Error converting template projection: {str(e)}")
+                return result(1)
         elif tmpl_handling != 'passthrough':
-            write_status(args.status, f"Unsupported template projection: {tmpl_handling}")
-            sys.exit(1)
+            status(f"Unsupported template projection: {tmpl_handling}")
+            return result(1)
 
         cmd = build_mprojectpp_command(args, effective_input, effective_template)
-        try:
-            subprocess.run(cmd, check=True)
-        except subprocess.CalledProcessError as e:
-            write_status(args.status, f"Error running mProjectPP: {e}", error=True)
-            sys.exit(1)
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode != 0:
+            status(f"Error running mProjectPP: exit {p.returncode}", error=True)
+        return result(p.returncode, p.stdout, p.stderr)
+
+
+def main():
+    """Command line: run() with its messages printed, its return code as the exit status."""
+    rc, out, err = run()
+    if out:
+        print(out, end='' if out.endswith('\n') else '\n')
+    if err:
+        print(err, file=sys.stderr)
+    sys.exit(rc)
 
 
 if __name__ == "__main__":
