@@ -446,7 +446,8 @@ def format_row(r, color_names=('C0', 'C1', 'C2')):
     cols = " ".join("%s=%.2f" % (n, r[c]) for n, c in zip(color_names, ('C0', 'C1', 'C2')) if np.isfinite(r[c]))
     catfault = r['CATFAULT'] if 'CATFAULT' in r.colnames else False
     flags = ",".join(f for f, v in (('red', r['RED']), ('dwarf', r['DWARF']), ('inbox', r['INBOX']),
-                                    ('catfault', catfault)) if v)
+                                    ('catfault', catfault),
+                                    ('knownvar', r['KNOWNVAR'] if 'KNOWNVAR' in r.colnames else False)) if v)
     decay = ("decay %.1fσ tau %.0f min, flare %+.2f now, %+.2f in %.0f min" % (r['Z_DECAY'], r['TAU'], r['FLARE_NOW'],
              r['FLARE_NEXT'], PREDICT*60) if np.isfinite(r['TAU']) else "no decay")
     known = (" | VSX %s" % r['VSX']) if 'VSX' in r.colnames and r['VSX'] else ""

@@ -738,17 +738,20 @@ VSX_MARGIN = 0.2   # [mag] a periodic variable "flaring" by more than its catalo
 
 def vsx_check(res):
     """Known variables (AAVSO VSX, pyrt.core.vsx).  Flare stars are themselves catalogued as
-    variables -- UV, BY, ROT, and often as EW/E/SR by surveys that saw their spots or flares -- so
-    a match alone never removes a candidate.  Dropped only: a candidate that is not a red dwarf,
-    whose every VSX type is periodic (pulsating, eclipsing), brightening no more than the
-    catalogued amplitude + VSX_MARGIN (ORM 102838, IceCube 260708.964: an RRab, amplitude 0.64,
-    on its descending branch, 15.73 -> 16.02 in 2 h, read as a +0.33 mag flare).  Every other
-    match is kept with the VSX type and name in the VSX column."""
+    variables -- UV, BY, ROT, and often as EW/E/DSCT by surveys that saw their spots or flares
+    (EP 260414, EP 260706) -- so a match alone says nothing.  KNOWNVAR is set only for a candidate
+    that is not a red dwarf, whose every VSX type is periodic (pulsating, eclipsing), brightening
+    no more than the catalogued amplitude + VSX_MARGIN (ORM 102838, IceCube 260708.964: an RRab,
+    amplitude 0.64, on its descending branch, 15.73 -> 16.02 in 2 h, read as a +0.33 mag flare).
+    The class stays: the report shows it as a known variable, not as a counterpart (and a star
+    caught varying is a sensitivity check).  Every match gets the VSX type and name in VSX."""
     if res is None or not len(res):
         return
     from pyrt.core import vsx
     if 'VSX' not in res.colnames:
         res['VSX'] = np.full(len(res), '', dtype='U48')
+    if 'KNOWNVAR' not in res.colnames:
+        res['KNOWNVAR'] = np.zeros(len(res), dtype=bool)
     idx = np.where(np.asarray(res['CLASS']).astype(str) != '')[0]
     if not len(idx):
         return
@@ -763,14 +766,13 @@ def vsx_check(res):
         exmax = float(res['EXCESS_MAX'][i])
         within = not np.isfinite(m['amp']) or not np.isfinite(exmax) or exmax <= m['amp'] + VSX_MARGIN
         mdwarf = bool(res['RED'][i]) and bool(res['DWARF'][i])
-        drop = vsx.is_periodic(m['vtype']) and within and not mdwarf
-        print("flares: %.5f %+.5f %s %s: VSX %s %s (amplitude %s, period %s d, %.1f\"), max excess %+.2f%s"
-              % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i], 'dropped' if drop else 'kept',
+        res['KNOWNVAR'][i] = vsx.is_periodic(m['vtype']) and within and not mdwarf
+        print("flares: %.5f %+.5f %s: VSX %s %s (amplitude %s, period %s d, %.1f\"), max excess %+.2f%s -> %s"
+              % (res['ALPHA_J2000'][i], res['DELTA_J2000'][i], res['CLASS'][i],
                  m['name'], m['vtype'], '%.2f' % m['amp'] if np.isfinite(m['amp']) else '?',
                  '%.6g' % m['period'] if np.isfinite(m['period']) else '?', m['sep'], exmax,
-                 ', a red dwarf' if mdwarf else ''))
-        if drop:
-            res['CLASS'][i] = ''
+                 ', a red dwarf' if mdwarf else '',
+                 'known variable, not a counterpart' if res['KNOWNVAR'][i] else 'kept'))
 
 
 def flare_report(flare_rec, flare_frames, meta, options):

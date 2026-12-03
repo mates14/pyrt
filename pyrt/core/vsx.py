@@ -2,7 +2,8 @@
 
 The catalogue is the VizieR B/vsx dump as ECSV (columns oid name f ra dec vtype max maxp g min
 minp epoch period h; g == '(' means `min` is an amplitude).  Reading 2 M rows of ECSV takes ~20 s,
-so a compact .npz is built next to it (or in ~/.cache/pyrt) on first use.
+so on first use an index is built next to it, <catalogue>.idx/ (or in ~/.cache/pyrt): one .npy per
+column, sorted by dec, opened memory-mapped -- a cone search is a bisection on dec, no database.
 """
 import os
 import numpy as np
@@ -17,45 +18,62 @@ PERIODIC = ('RR', 'CEP', 'DCEP', 'CW', 'ACEP', 'BLAP', 'DSCT', 'HADS', 'SXPHE', 
             'E', 'EA', 'EB', 'EW', 'EC', 'ED', 'ESD', 'ELL', 'EP', 'HB', 'R')
 
 _cache = {}
+FIELDS = ('ra', 'dec', 'name', 'vtype', 'amp', 'period')
 
 
-def _npz_path(path):
-    cand = os.path.splitext(path)[0] + '-v2.npz'
-    if os.access(os.path.dirname(cand) or '.', os.W_OK):
-        return cand
-    d = os.path.expanduser('~/.cache/pyrt')
-    os.makedirs(d, exist_ok=True)
-    return os.path.join(d, 'vsx-v2.npz')
+def _idx_dir(path):
+    """<catalogue>.idx/ next to the catalogue, or in ~/.cache/pyrt when that is not writable."""
+    d = os.path.splitext(path)[0] + '.idx'
+    if os.path.isdir(d) or os.access(os.path.dirname(d) or '.', os.W_OK):
+        return d
+    return os.path.join(os.path.expanduser('~/.cache/pyrt'), os.path.basename(d))
+
+
+def build(path=VSX_PATH):
+    """Write the index: one .npy per column, all sorted by dec (needs ~4 GB once, ~25 s).  Built in
+    a temporary directory and renamed, so parallel runs never see half of it."""
+    from astropy.table import Table
+    t = Table.read(path, format='ascii.ecsv')
+    mx = np.ma.filled(np.ma.asarray(t['max'], dtype=np.float64), np.nan)
+    mn = np.ma.filled(np.ma.asarray(t['min'], dtype=np.float64), np.nan)
+    isamp = np.asarray(t['g']).astype(str) == '('
+    amp = np.where(isamp, mn, mn - mx)
+    # an absolute minimum in another band than the maximum is no amplitude
+    same = np.asarray(t['maxp']).astype(str) == np.asarray(t['minp']).astype(str)
+    amp = np.where(isamp | same, amp, np.nan)
+    amp[~(amp > 0)] = np.nan
+    dec = np.asarray(t['dec'], dtype=np.float64)
+    o = np.argsort(dec, kind='stable')
+    cols = dict(ra=np.asarray(t['ra'], dtype=np.float64)[o], dec=dec[o],
+                name=np.char.encode(np.asarray(t['name']).astype(str), 'ascii', 'replace').astype('S30')[o],
+                vtype=np.char.encode(np.asarray(t['vtype']).astype(str), 'ascii', 'replace').astype('S30')[o],
+                amp=amp[o].astype(np.float32),
+                period=np.ma.filled(np.ma.asarray(t['period'], dtype=np.float64), np.nan)[o])
+    d = _idx_dir(path)
+    tmp = '%s.tmp%d' % (d, os.getpid())
+    os.makedirs(tmp)
+    for k, v in cols.items():
+        np.save(os.path.join(tmp, k + '.npy'), v)
+    if os.path.isdir(d):
+        import shutil
+        shutil.rmtree(d)
+    os.rename(tmp, d)
+    return d
 
 
 def load(path=VSX_PATH):
-    """The catalogue sorted by dec: dict of ra, dec, name, vtype, amp (nan if unknown), period."""
+    """The catalogue sorted by dec, memory-mapped: dict of ra, dec, name, vtype, amp (nan if
+    unknown), period.  Opening costs milliseconds; a lookup reads only the pages it touches
+    (the dec bisection, ~20 pages, and the rows of the band)."""
     if path in _cache:
         return _cache[path]
     if not os.path.exists(path):
         _cache[path] = None
         return None
-    npz = _npz_path(path)
-    if not os.path.exists(npz) or os.path.getmtime(npz) < os.path.getmtime(path):
-        from astropy.table import Table
-        t = Table.read(path, format='ascii.ecsv')
-        mx = np.ma.filled(np.ma.asarray(t['max'], dtype=np.float64), np.nan)
-        mn = np.ma.filled(np.ma.asarray(t['min'], dtype=np.float64), np.nan)
-        isamp = np.asarray(t['g']).astype(str) == '('
-        amp = np.where(isamp, mn, mn - mx)
-        # an absolute minimum in another band than the maximum is no amplitude
-        same = np.asarray(t['maxp']).astype(str) == np.asarray(t['minp']).astype(str)
-        amp = np.where(isamp | same, amp, np.nan)
-        amp[~(amp > 0)] = np.nan
-        per = np.ma.filled(np.ma.asarray(t['period'], dtype=np.float64), np.nan)
-        dec = np.asarray(t['dec'], dtype=np.float64)
-        o = np.argsort(dec)
-        np.savez(npz, ra=np.asarray(t['ra'], dtype=np.float64)[o], dec=dec[o],
-                 name=np.char.encode(np.asarray(t['name']).astype(str), 'ascii', 'replace').astype('S30')[o],
-                 vtype=np.char.encode(np.asarray(t['vtype']).astype(str), 'ascii', 'replace').astype('S30')[o],
-                 amp=amp[o].astype(np.float32), period=per[o])
-    z = np.load(npz)
-    cat = {k: z[k] for k in z.files}
+    d = _idx_dir(path)
+    if not os.path.exists(os.path.join(d, 'dec.npy')) or os.path.getmtime(d) < os.path.getmtime(path):
+        d = build(path)
+    cat = {k: np.load(os.path.join(d, k + '.npy'), mmap_mode='r') for k in FIELDS}
     _cache[path] = cat
     return cat
 
@@ -71,8 +89,8 @@ def match(ra, dec, radius=5.0, path=VSX_PATH):
         lo, hi = np.searchsorted(cat['dec'], [d - r, d + r])
         if hi <= lo:
             continue
-        dra = (cat['ra'][lo:hi] - a + 180.0) % 360.0 - 180.0
-        sep = np.hypot(dra*np.cos(np.radians(d)), cat['dec'][lo:hi] - d)
+        dra = (np.asarray(cat['ra'][lo:hi]) - a + 180.0) % 360.0 - 180.0
+        sep = np.hypot(dra*np.cos(np.radians(d)), np.asarray(cat['dec'][lo:hi]) - d)
         j = int(np.argmin(sep))
         if sep[j] <= r:
             k = lo + j
