@@ -8,7 +8,7 @@ import astropy.wcs
 #import astropy.io.fits
 from pyrt.core import zpnfit
 from pyrt.core.stepwise_regression import ftest_accept, ftest_pvalue
-from pyrt.utils.camera_config import CameraParams
+from pyrt.utils.camera_config import CameraParams, parse_camera_model
 import logging
 from copy import deepcopy
 
@@ -1123,9 +1123,13 @@ def _gentle_if_combined(options, meta):
 
 def _from_camera(options, cam):
     """--zpn-from-camera: use the camera model of cameras.ini instead of the header WCS
-    (with -z as the starting point, without -z held fixed with only CD and CRVAL fitted)."""
+    (with -z as the starting point, without -z held fixed with only CD and CRVAL fitted).
+    --camera-model (which implies it) replaces the cameras.ini model in cam."""
     if not getattr(options, 'zpn_from_camera', False):
         return False
+    spec = getattr(options, 'camera_model', None)
+    if spec:
+        cam.inject(parse_camera_model(spec), "--camera-model")
     if not _has_model(cam):
         logging.warning(f"--zpn-from-camera: no camera model for {cam.camera}@{cam.telescope}, using the header WCS")
         return False

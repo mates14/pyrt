@@ -5,6 +5,7 @@ import configparser
 import os
 from collections import OrderedDict
 import logging
+from pyrt.utils.camera_config import parse_camera_model
 
 # Default configuration including filter schemas
 DEFAULT_CONFIG = """
@@ -165,6 +166,11 @@ def parse_arguments(args=None):
                              "(even if the header holds a ZPN solution), without -z held fixed (only CD and CRVAL fitted). "
                              "Matching uses the header WCS, so start from pyrt-field-solve -K, which anchors the model to "
                              "the astrometry.net stars")
+    parser.add_argument("--camera-model", metavar="MODEL", default=config.get('camera_model'),
+                        help="Camera model for -K given here instead of cameras.ini (implies -K): KEY=VALUE pairs "
+                             "like 'PV2_3=18.2,CRPIX1=779,CRPIX2=621' (keys proj, PV2_n, CRPIX1/2, always_fit; "
+                             "CRPIX in full-frame pixels), or a solved frame (FITS, .wcs, .ecsv) to take proj, "
+                             "PV2_n and CRPIX from")
     parser.add_argument("--keep-bad-wcs", action='store_true',
                         help="Write the astrometric solution even when judged ASTQUAL=BAD (for debugging)")
     parser.add_argument("-Z", "--single-zeropoint", action='store_true', help="Use single common zeropoint instead of per-image zeropoints (enables all-sky fitting)")
@@ -194,6 +200,13 @@ def parse_arguments(args=None):
     # Convert string 'True'/'False' to boolean for action="store_true" arguments
     for arg in ['astrometry', 'guessbase', 'johnson', 'verbose', 'makak', 'use_stepwise', 'stars', 'autoupdate', 'target_photometry', 'exclude_target', 'single_zeropoint', 'keep_extended']:
         setattr(args, arg, str(getattr(args, arg)).lower() == 'true')
+
+    if args.camera_model:
+        try:
+            parse_camera_model(args.camera_model)
+        except (ValueError, OSError) as e:
+            parser.error(f"--camera-model: {e}")
+        args.zpn_from_camera = True
 
     return args
 

@@ -263,12 +263,13 @@ WCS_KEY_RE = re.compile(r'^(WCSAXES|CTYPE\d|CUNIT\d|CRPIX\d|CRVAL\d|CDELT\d|CROT
                         r'AP_\d+_\d+|BP_\d+_\d+|A_DMAX|B_DMAX)$')
 
 
-def anchor_camera_model(fits_file, corr_file, verbose=True):
+def anchor_camera_model(fits_file, corr_file, verbose=True, model=None):
     """Replace the astrometry.net TAN in fits_file by the camera model of
     cameras.ini (CRPIX, PV2_n fixed) with CRVAL/CD fitted to the stars
     astrometry.net matched (corr_file).  Returns True when the header was
-    rewritten; without a camera model or with too few pairs the TAN stays."""
-    from pyrt.utils.camera_config import CameraParams
+    rewritten; without a camera model or with too few pairs the TAN stays.
+    model (a --camera-model spec) replaces the cameras.ini model."""
+    from pyrt.utils.camera_config import CameraParams, parse_camera_model
     from pyrt.core.refit_astrometry import camera_wcs_from_pairs
     try:
         corr = astropy.table.Table.read(corr_file)
@@ -278,6 +279,8 @@ def anchor_camera_model(fits_file, corr_file, verbose=True):
     with pyfits.open(fits_file, mode='update') as hdul:
         header = hdul[0].header
         cam = CameraParams.from_header(header)
+        if model:
+            cam.inject(parse_camera_model(model), "--camera-model")
         res = camera_wcs_from_pairs(cam, header, corr['field_x'], corr['field_y'],
                                     corr['index_ra'], corr['index_dec'])
         if res is None:
@@ -847,7 +850,8 @@ class AstrometryScript:
                             print("Solve succeeded but the original file was not updated.")
                             return None
                         if camera_model:
-                            anchor_camera_model(fits_file, os.path.join(odir, 'input.corr'))
+                            anchor_camera_model(fits_file, os.path.join(odir, 'input.corr'),
+                                                model=camera_model if isinstance(camera_model, str) else None)
 
             # Temporary directory cleanup happens automatically via context manager
 
@@ -896,7 +900,19 @@ Examples:
                              'fitted to the stars astrometry.net matched, instead of its TAN '
                              '(start for pyrt-dophot -K); cameras without a model keep the TAN')
 
+    parser.add_argument('--camera-model', metavar='MODEL',
+                        help="Camera model for -K given here instead of cameras.ini (implies -K): KEY=VALUE pairs "
+                             "like 'PV2_3=18.2,CRPIX1=779,CRPIX2=621' (keys proj, PV2_n, CRPIX1/2, always_fit; "
+                             "CRPIX in full-frame pixels), or a solved frame (FITS, .wcs, .ecsv) to take them from")
+
     args = parser.parse_args()
+    if args.camera_model:
+        from pyrt.utils.camera_config import parse_camera_model
+        try:
+            parse_camera_model(args.camera_model)
+        except (ValueError, OSError) as e:
+            parser.error(f"--camera-model: {e}")
+        args.zpn_from_camera = args.camera_model    # a string: -K with this model
 
     # Check if FITS file exists
     if not os.path.exists(args.fits_file):

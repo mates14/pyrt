@@ -175,6 +175,94 @@ class CameraParams:
         specific = [s for s in self.sections if s != 'DEFAULT']
         return specific[-1] if specific else f"{self.camera}:none"
 
+    def inject(self, model, label):
+        """Replace the camera model (proj, PV2_n, CRPIX, always_fit) of cameras.ini by
+        model, a dict of string values as parse_camera_model gives it; label names
+        the source in self.label (CAMCONF) and self.source"""
+        for key in [k for k in self.values if _MODEL_KEY.fullmatch(k)]:
+            del self.values[key]
+            self.source.pop(key, None)
+        for key, value in model.items():
+            self.values[key] = value
+            self.source[key] = label
+        self.sections = self.sections + [label]
+
     def __repr__(self):
         return (f"CameraParams({self.camera}@{self.telescope} {self.date}: "
                 f"{len(self.values)} values from {self.sections})")
+
+
+# keys of a camera model, the part of a cameras.ini section --camera-model replaces
+_MODEL_KEY = re.compile(r'proj|PV2_\d+|CRPIX[12]|always_fit')
+_PROJECTIONS = ("TAN", "ZPN", "ZEA", "AZP", "SZP", "ARC")    # zpnfit.projections
+
+
+def _model_from_header(header):
+    """Camera model of a solved frame's WCS: proj from CTYPE1, PV2_n, CRPIX in
+    full-frame pixels (the frame's own LTV/LTM crop undone, as cameras.ini holds it)"""
+    ctype = str(header.get('CTYPE1', ''))
+    proj = ctype[5:8]
+    if proj not in _PROJECTIONS:
+        raise ValueError(f"projection of CTYPE1={ctype!r} is not one of {', '.join(_PROJECTIONS)}")
+    model = {'proj': proj}
+    for key in header:
+        if re.fullmatch(r'PV2_\d+', str(key)) and not (proj == 'ZPN' and key == 'PV2_1'):
+            model[key] = str(float(header[key]))    # ZPN PV2_1 is always 1 (fixed by the fit)
+    if 'CRPIX1' not in header or 'CRPIX2' not in header:
+        raise ValueError("no CRPIX1/CRPIX2 in the header")
+    ltm11 = float(header.get('LTM1_1', 1.0) or 1.0)
+    ltm22 = float(header.get('LTM2_2', 1.0) or 1.0)
+    model['CRPIX1'] = str(float(header['CRPIX1']) * ltm11 + float(header.get('LTV1', 0.0)))
+    model['CRPIX2'] = str(float(header['CRPIX2']) * ltm22 + float(header.get('LTV2', 0.0)))
+    return model
+
+
+def _read_header(path):
+    """Header of a FITS image/.wcs file, or the metadata of an ECSV table (.ecsv/.det)"""
+    import astropy.io.fits
+    try:
+        return astropy.io.fits.getheader(path)
+    except OSError:
+        pass
+    import astropy.table
+    return astropy.table.Table.read(path, format='ascii.ecsv').meta
+
+
+@lru_cache(maxsize=None)
+def _parse_camera_model(spec):
+    if os.path.isfile(os.path.expanduser(spec)):
+        return _model_from_header(_read_header(os.path.expanduser(spec)))
+    model = {}
+    for chunk in spec.replace(';', ',').split(','):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if '=' not in chunk:
+            raise ValueError(f"{chunk!r} is neither KEY=VALUE nor an existing file")
+        key, value = (s.strip() for s in chunk.split('=', 1))
+        if key.lower() == 'proj':
+            key, value = 'proj', value.upper()
+            if value not in _PROJECTIONS:
+                raise ValueError(f"proj={value} is not one of {', '.join(_PROJECTIONS)}")
+        elif key.lower() == 'always_fit':
+            key = 'always_fit'
+        elif _MODEL_KEY.fullmatch(key.upper()):
+            key = key.upper()
+            float(value)    # ValueError for a non-number
+        else:
+            raise ValueError(f"unknown camera model key {key!r} (proj, PV2_n, CRPIX1, CRPIX2, always_fit)")
+        model[key] = value
+    if model.get('proj', 'ZPN') == 'ZPN':
+        model.pop('PV2_1', None)    # always 1 in ZPN, fixed by the fit
+    if not any(re.fullmatch(r'PV2_\d+|CRPIX[12]', k) for k in model):
+        raise ValueError(f"camera model {spec!r} has no PV2_n or CRPIX")
+    return model
+
+
+def parse_camera_model(spec):
+    """Camera model given on the command line (--camera-model), as a dict of string
+    values like a cameras.ini section: either KEY=VALUE pairs separated by commas
+    ('PV2_3=18.2,CRPIX1=779,CRPIX2=621', keys proj, PV2_n, CRPIX1/2, always_fit), or
+    the path of a solved frame (FITS, .wcs or dophot .ecsv) to take proj, PV2_n and
+    CRPIX from. CRPIX is in full-frame pixels, as in cameras.ini. Raises ValueError."""
+    return dict(_parse_camera_model(spec))
