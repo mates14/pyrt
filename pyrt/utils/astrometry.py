@@ -92,7 +92,9 @@ def apply_proper_motion(ra, dec, pmra, pmdec, jd, ref_epoch=2457204.5):
     Args:
         ra: Right ascension in degrees
         dec: Declination in degrees
-        pmra: Proper motion in RA (deg/yr, already includes cos(dec) factor)
+        pmra: Proper motion in RA (deg/yr) on the sky, i.e. mu_alpha*cos(dec) as Gaia,
+              ATLAS-RefCat2 and the VizieR catalogues give it: the change of the RA
+              coordinate is pmra/cos(dec)
         pmdec: Proper motion in Dec (deg/yr)
         jd: Julian date of observation
         ref_epoch: Reference epoch as JD (default: 2457204.5 = Gaia DR2 epoch 2015.5)
@@ -103,7 +105,7 @@ def apply_proper_motion(ra, dec, pmra, pmdec, jd, ref_epoch=2457204.5):
     # Time since reference epoch in years
     dt_years = (jd - ref_epoch) / 365.2425
 
-    ra_corrected = ra + pmra * dt_years
+    ra_corrected = ra + pmra * dt_years / np.cos(np.radians(dec))
     dec_corrected = dec + pmdec * dt_years
 
     return ra_corrected, dec_corrected

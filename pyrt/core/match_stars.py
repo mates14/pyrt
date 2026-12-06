@@ -24,7 +24,7 @@ from pyrt.core import zpnfit
 from pyrt.core import fotfit
 #from catalogs import get_atlas, get_catalog
 from pyrt.catalog.catalog import Catalog, CatalogFilter
-from pyrt.utils.astrometry import apply_parallax_correction
+from pyrt.utils.astrometry import apply_parallax_correction, apply_proper_motion
 from pyrt.cli.cat2det import remove_junk
 from pyrt.core.refit_astrometry import refit_astrometry
 from pyrt.utils.file_utils import try_det, try_img, write_region_file
@@ -248,8 +248,11 @@ def apply_catalog_astrometric_corrections(cat, jd):
     # Apply proper motion correction
     if 'pmra' in cat.colnames and 'pmdec' in cat.colnames:
         epoch_years = (jd - ref_epoch_jd) / 365.2425
-        cat['radeg'] = cat['radeg'] + epoch_years * cat['pmra']
-        cat['decdeg'] = cat['decdeg'] + epoch_years * cat['pmdec']
+        # pmra is mu_alpha*cos(dec) (motion on the sky), the RA coordinate moves pmra/cos(dec)
+        cat['radeg'], cat['decdeg'] = apply_proper_motion(
+            np.asarray(cat['radeg'], dtype=np.float64), np.asarray(cat['decdeg'], dtype=np.float64),
+            np.asarray(cat['pmra'], dtype=np.float64), np.asarray(cat['pmdec'], dtype=np.float64),
+            jd, ref_epoch_jd)
         logging.info(f"Applied proper motion correction: {epoch_years:.2f} years from epoch {ref_epoch_jd:.1f}")
 
     # Apply parallax correction
