@@ -893,6 +893,10 @@ Examples:
                         help='Use catalog from pyrt-phcat instead of letting solve-field detect stars')
     parser.add_argument('--scale', type=float, metavar='ARCSEC',
                         help='Pixel scale hint in arcsec/pixel (helps solve-field)')
+    parser.add_argument('--hints-only', action='store_true',
+                        help='With RA/DEC from the header, no blind solve when that fails: a frame that '
+                             'knows where it points and does not solve there is empty (clouds, a closed '
+                             'dome), and the blind passes only cost minutes (real-time trigger frames)')
     parser.add_argument('--time', type=int, default=15, metavar='SEC',
                         help='Time limit for solve-field in seconds (default: 15)')
     parser.add_argument('-K', '--zpn-from-camera', action='store_true',
@@ -952,6 +956,10 @@ Examples:
                     camera_model=args.zpn_from_camera)
         if ret is not None:
             print(f"Field solved with hints: RA={ret[0]:.6f} Dec={ret[1]:.6f}")
+
+    if ret is None and ra_hint is not None and dec_hint is not None and args.hints_only:
+        print("Field solving failed at the header position (--hints-only: no blind solve)")
+        sys.exit(1)
 
     # Pass 2: no RA/DEC hints, but still use scale; try multiple zoom levels
     if ret is None:
