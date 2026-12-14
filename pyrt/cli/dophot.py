@@ -123,15 +123,18 @@ def write_stars_file(data, ffit, imgwcs, filename="stars"):
         ast_residuals = np.sqrt((astx - fd_plot.image_x)**2 + (asty - fd_plot.image_y)**2)
     except (KeyError, ValueError, RuntimeError, AttributeError, Exception):
         # If astrometric data is not available or WCS transformations fail
+        # (e.g. a photometry-only fit over many images: no single WCS)
+        astx = asty = np.full_like(fd_plot.x, np.nan, dtype=float)
         ast_residuals = np.zeros_like(fd_plot.x)
 
     # Create a table with all the data
     stars_table = Table([
         fd_plot.x, fd_plot.adif, fd_plot.image_x, fd_plot.image_y, fd_plot.color1, fd_plot.color2, fd_plot.color3, fd_plot.color4,
-        model_mags, fd_plot.dy, fd_plot.ra, fd_plot.dec, astx, asty, ast_residuals, current_mask, current_mask, current_mask, fd_plot.cat_x, fd_plot.cat_y
+        model_mags, fd_plot.dy, fd_plot.ra, fd_plot.dec, astx, asty, ast_residuals, current_mask, current_mask, current_mask, fd_plot.cat_x, fd_plot.cat_y,
+        fd_plot.img
     ], names=[
         'cat_mags', 'airmass', 'image_x', 'image_y', 'color1', 'color2', 'color3', 'color4',
-        'model_mags', 'mag_err', 'ra', 'dec', 'ast_x', 'ast_y', 'ast_residual', 'mask', 'mask2', 'mask3', 'cat_x', 'cat_y'
+        'model_mags', 'mag_err', 'ra', 'dec', 'ast_x', 'ast_y', 'ast_residual', 'mask', 'mask2', 'mask3', 'cat_x', 'cat_y', 'img'
     ])
 
     # Add column descriptions
