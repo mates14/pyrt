@@ -470,6 +470,25 @@ def make_pairs_to_fit(det, cat, nearest_ind, imgwcs, options, data, maglim=None,
                 print(f"Target exclusion: {n_target_removed} target object(s) excluded from calibration")
                 print(f"  Target position: ({target_x:.1f}, {target_y:.1f}), search radius: {idlimit:.1f} px")
 
+        # Colour balance (--color-bin-max N): at most N stars per 0.1 mag of g-r (the
+        # schema's first colour) on each image, so that a fit over many images covers
+        # the colour axis evenly instead of being ruled by the blue majority (the red
+        # end of a broad band's response, e.g. the FRAM N filter F1/F3/F4 terms)
+        if getattr(options, 'color_bin_max', None):
+            schema = options.filter_schemas[det.meta['PHSCHEMA']]
+            gr = np.asarray(cat_data[schema[0]] - cat_data[schema[1]], dtype=float)
+            keep = np.zeros_like(mag_mask, dtype=bool)
+            idx = np.where(mag_mask & np.isfinite(gr))[0]
+            rng = np.random.default_rng()
+            for b in np.unique(np.floor(gr[idx] / 0.1)):
+                members = idx[np.floor(gr[idx] / 0.1) == b]
+                if len(members) > options.color_bin_max:
+                    members = rng.choice(members, size=options.color_bin_max, replace=False)
+                keep[members] = True
+            print(f"Colour balance: {np.sum(mag_mask)} matched stars -> {np.sum(keep)} "
+                  f"(<= {options.color_bin_max} per 0.1 mag of {schema[0]}-{schema[1]})")
+            mag_mask = keep
+
         n_matched_stars = np.sum(mag_mask)
 
         # Random subsampling if max_stars is specified and exceeded
