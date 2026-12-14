@@ -144,10 +144,7 @@ def parse_arguments(args=None):
                         help="Filter validation mode: none=trust header, warn=validate and warn on mismatch, strict=reject on mismatch, discover=ignore header and find best filter")
     parser.add_argument("-s", "--stars", action='store_true', default=config.get('stars', 'False'), help="Output fitted numbers to a file")
     parser.add_argument("--max-stars", type=int, default=config.get('max_stars'),
-                        help="Maximum number of matched stars per image to use for fitting (randomly subsampled if exceeded)")
-    parser.add_argument("--color-bin-max", type=int, default=config.get('color_bin_max'), metavar="N",
-                        help="At most N matched stars per 0.1 mag of g-r (the schema's first colour) per image: "
-                             "with many images the fit covers the colour axis evenly (colour response fits)")
+                        help="Maximum number of matched stars per image to use for fitting (if exceeded, subsampled evenly along g-r, pseudo-random within a colour bin)")
     parser.add_argument("--workers", type=int, default=config.get('workers'),
                         help="Processes for the stepwise term search (default: in-process; 0 = one per CPU, worth it only when trials are slow, e.g. with nonlinear terms on large frames)")
     parser.add_argument("-S", "--sip", help="Maximum order of SIP refinement for the astrometric solution (0=disable); orders are added one at a time while each pays off (see --sip-gain)", type=int)

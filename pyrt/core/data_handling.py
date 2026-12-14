@@ -1,4 +1,5 @@
 import numpy as np
+import zlib
 import logging
 import astropy.wcs
 from pyrt.utils.airmass import calculate_airmass_array
@@ -470,41 +471,35 @@ def make_pairs_to_fit(det, cat, nearest_ind, imgwcs, options, data, maglim=None,
                 print(f"Target exclusion: {n_target_removed} target object(s) excluded from calibration")
                 print(f"  Target position: ({target_x:.1f}, {target_y:.1f}), search radius: {idlimit:.1f} px")
 
-        # Colour balance (--color-bin-max N): at most N stars per 0.1 mag of g-r (the
-        # schema's first colour) on each image, so that a fit over many images covers
-        # the colour axis evenly instead of being ruled by the blue majority (the red
-        # end of a broad band's response, e.g. the FRAM N filter F1/F3/F4 terms)
-        if getattr(options, 'color_bin_max', None):
-            schema = options.filter_schemas[det.meta['PHSCHEMA']]
-            gr = np.asarray(cat_data[schema[0]] - cat_data[schema[1]], dtype=float)
-            keep = np.zeros_like(mag_mask, dtype=bool)
-            idx = np.where(mag_mask & np.isfinite(gr))[0]
-            rng = np.random.default_rng()
-            for b in np.unique(np.floor(gr[idx] / 0.1)):
-                members = idx[np.floor(gr[idx] / 0.1) == b]
-                if len(members) > options.color_bin_max:
-                    members = rng.choice(members, size=options.color_bin_max, replace=False)
-                keep[members] = True
-            print(f"Colour balance: {np.sum(mag_mask)} matched stars -> {np.sum(keep)} "
-                  f"(<= {options.color_bin_max} per 0.1 mag of {schema[0]}-{schema[1]})")
-            mag_mask = keep
-
         n_matched_stars = np.sum(mag_mask)
 
-        # Random subsampling if max_stars is specified and exceeded
+        # Subsampling to max_stars, balanced along g-r (the schema's first colour): every
+        # 0.1 mag bin gets the same cap, the lowest that still gives max_stars, so the
+        # sparse (red) bins keep all their stars and the crowded ones are thinned.  The
+        # fit then sees the whole colour axis instead of the blue majority.  Within a bin
+        # the choice is pseudo-random, seeded by the image name: a rerun takes the same stars.
         if options.max_stars and n_matched_stars > options.max_stars:
-            # Find indices where mag_mask is True
-            true_indices = np.where(mag_mask)[0]
-
-            # Randomly select max_stars indices
-            np.random.seed()  # Ensure true randomness
-            selected_indices = np.random.choice(true_indices, size=options.max_stars, replace=False)
-
-            # Create new mask with only selected stars
+            schema = options.filter_schemas[det.meta['PHSCHEMA']]
+            gr = np.asarray(cat_data[schema[0]] - cat_data[schema[1]], dtype=float)
+            idx = np.where(mag_mask)[0]
+            cbin = np.where(np.isfinite(gr[idx]), np.floor(gr[idx] / 0.1), 1e9)
+            bins, counts = np.unique(cbin, return_counts=True)
+            cap = 1
+            while np.minimum(counts, cap).sum() < options.max_stars:
+                cap += 1
+            rng = np.random.default_rng(zlib.crc32(str(det.meta.get('FITSFILE', '')).encode()))
+            chosen, over = [], []
+            for b_, n in zip(bins, counts):
+                members = rng.permutation(idx[cbin == b_])
+                chosen += list(members[:cap - 1] if n >= cap else members)
+                if n >= cap:
+                    over.append(members[cap - 1])
+            # the cap-th star of the full bins fills up to exactly max_stars
+            chosen += list(rng.permutation(over)[:options.max_stars - len(chosen)])
             new_mask = np.zeros_like(mag_mask, dtype=bool)
-            new_mask[selected_indices] = True
-
-            print(f"Random subsampling: {n_matched_stars} matched stars → {options.max_stars} randomly selected")
+            new_mask[np.asarray(chosen, dtype=int)] = True
+            print(f"Colour-balanced subsampling: {n_matched_stars} matched stars -> {options.max_stars} "
+                  f"(<= {cap} per 0.1 mag of {schema[0]}-{schema[1]}, {len(bins)} bins)")
             mag_mask = new_mask
             n_matched_stars = options.max_stars
 
