@@ -139,8 +139,10 @@ def known_sources(ra, dec, radius, cache=None, verbose=False):
     parts, failed, parts_meta = [], False, {}
     try:                          # the local ATLAS-RefCat2 (to ~19.5, all sky): offline, always
         from pyrt.catalog.catalog import Catalog
-        w = 2 * radius / max(np.cos(np.radians(dec)), 0.1)
-        r = Catalog(ra=ra, dec=dec, width=w, height=2 * radius, mlim=21.0, catalog=Catalog.ATLAS)
+        # half-extents along the great circles (atlas -rect), not RA degrees: a width of
+        # 2r/cos(dec) asked SBT at Dec 71.5 for +-20 deg, which atlas answers with its corners only
+        # (Dec 58-62), and the cache then served that empty region to every frame of the field
+        r = Catalog(ra=ra, dec=dec, width=radius, height=radius, mlim=21.0, catalog=Catalog.ATLAS)
         if r is not None and len(r):
             a = astropy.table.Table([np.asarray(r['radeg'], float), np.asarray(r['decdeg'], float)], names=('RA', 'DEC'))
             a['MAG'] = np.asarray(r['Sloan_r'], float)

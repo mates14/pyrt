@@ -154,8 +154,10 @@ def rect(kind, key, ra, dec, width, height, fetch, mlim=None, magcut=None):
         if np.all(front) and np.all(np.abs(dr) <= cw) and np.all(np.abs(dd) <= ch):
             t = _load(path)
             if t is not None:
-                t = cut_rect(t, ra, dec, width, height)
-                return t if mlim is None or vals[4] <= mlim + 1e-6 else magcut(t, mlim)
+                c = cut_rect(t, ra, dec, width, height)
+                if len(t) and not len(c):
+                    continue      # an entry with no rows here does not hold this region (a bad fetch)
+                return c if mlim is None or vals[4] <= mlim + 1e-6 else magcut(c, mlim)
     w2, h2 = width * ENLARGE, height * ENLARGE
     if mlim is None:
         t = fetch(w2, h2)
@@ -164,9 +166,10 @@ def rect(kind, key, ra, dec, width, height, fetch, mlim=None, magcut=None):
         m2 = np.ceil((mlim + MLIM_STEP) * 2) / 2
         t = fetch(w2, h2, m2)
         name = '%.6f_%+.6f_%.6f_%.6f_%.2f' % (ra, dec, w2, h2, m2)
-    if t is not None and len(t):
+    c = cut_rect(t, ra, dec, width, height)
+    if t is not None and len(t) and len(c):   # rows, but none in the request: not stored
         _store(kind, key, name, t)
-    t = cut_rect(t, ra, dec, width, height)
+    t = c
     return t if mlim is None or t is None or not len(t) else magcut(t, mlim)
 
 
